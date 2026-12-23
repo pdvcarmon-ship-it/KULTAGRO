@@ -1,6 +1,7 @@
 'use client'
 
 import PanelExcelSiex from './components/PanelExcelSiex'
+import { nombreCompletoTitular } from './lib/titular'
 import dynamic from 'next/dynamic'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import type { CSSProperties } from 'react'
@@ -861,7 +862,9 @@ interface DatosExplotacion {
   telefonoMovil: string
   email: string
   // Titular o representante (si es distinto del anterior)
-  titularNombre: string
+  titularNombre: string          // solo el nombre de pila
+  titularApellido1: string
+  titularApellido2: string
   titularNif: string
   titularDireccion: string
   titularLocalidad: string
@@ -880,7 +883,7 @@ interface DatosExplotacion {
 const DATOS_EXPLOTACION_VACIO: DatosExplotacion = {
   nombreRazonSocial: '', nif: '', nroRegExplotNacional: '', nroRegExplotAutonomico: '', codigoRea: '', codigoSiex: '',
   direccion: '', localidad: '', cPostal: '', provincia: '', telefonoFijo: '', telefonoMovil: '', email: '',
-  titularNombre: '', titularNif: '', titularDireccion: '', titularLocalidad: '', titularCPostal: '',
+  titularNombre: '', titularApellido1: '', titularApellido2: '', titularNif: '', titularDireccion: '', titularLocalidad: '', titularCPostal: '',
   titularProvincia: '', titularTipoRepresentacion: '', titularTelefono: '', titularEmail: '',
   agrupacionNombre: '', agrupacionNif: '', agrupacionNroIdentificacion: '', agrupacionTipoExplotacion: '',
 }
@@ -2164,6 +2167,10 @@ export default function Home() {
     if (!session || deFincaIds.length === 0) return
     const errSiexDE = errorCodigoRea(deForm.codigoRea) || errorCodigoSiex(deForm.codigoSiex)
     if (errSiexDE) { alert(errSiexDE); return }
+    if (!(deForm.titularNombre || '').trim() || !(deForm.titularApellido1 || '').trim()) {
+      alert('El nombre y el 1º apellido del titular o representante son obligatorios.')
+      return
+    }
     setDeGuardando(true)
     try {
       // Se normalizan los códigos SIEX (sin espacios, REA en mayúsculas) antes de guardar
@@ -2682,7 +2689,7 @@ export default function Home() {
         [{ label: 'Teléfono fijo / móvil', value: [de.telefonoFijo, de.telefonoMovil].filter(Boolean).join(' / ') }, { label: 'e-mail', value: de.email }],
       ]
       const titular = [
-        [{ label: 'Nombre y apellidos', value: de.titularNombre }, { label: 'NIF', value: de.titularNif }],
+        [{ label: 'Nombre y apellidos', value: nombreCompletoTitular(de) }, { label: 'NIF', value: de.titularNif }],
         [{ label: 'Dirección', value: de.titularDireccion }],
         [{ label: 'Localidad', value: de.titularLocalidad }, { label: 'C. Postal / Provincia', value: [de.titularCPostal, de.titularProvincia].filter(Boolean).join(' / ') }],
         [{ label: 'Tipo de representación', value: de.titularTipoRepresentacion }, { label: 'Teléfono / e-mail', value: [de.titularTelefono, de.titularEmail].filter(Boolean).join(' / ') }],
@@ -4754,7 +4761,7 @@ export default function Home() {
         return {
           fincaId: f.id,
           etiqueta: f.nombre,
-          nombre: de.nombreRazonSocial || de.titularNombre || '',
+          nombre: de.nombreRazonSocial || nombreCompletoTitular(de),
           nif: de.nif || de.titularNif || f.nif || '',
           domicilio: [de.direccion || de.titularDireccion, localidad, de.provincia].filter(Boolean).join(', '),
         }
@@ -9532,7 +9539,7 @@ export default function Home() {
             </div>
             <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 18 }}>
               <div style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', lineHeight: 1.6 }}>
-                Estos datos rellenan automáticamente la cabecera del Cuaderno de Campo descargable (secciones 1.1, Titular y 1.5). Se guardan por finca — se aplicarán a: <strong style={{ color: 'var(--text)' }}>{deFincaIds.map(id => fincas.find(f => f.id === id)?.nombre).filter(Boolean).join(', ') || '—'}</strong>. Todos los campos son opcionales.
+                Estos datos rellenan automáticamente la cabecera del Cuaderno de Campo descargable (secciones 1.1, Titular y 1.5). Se guardan por finca — se aplicarán a: <strong style={{ color: 'var(--text)' }}>{deFincaIds.map(id => fincas.find(f => f.id === id)?.nombre).filter(Boolean).join(', ') || '—'}</strong>. Solo son obligatorios el nombre y el 1º apellido del titular o representante (*).
               </div>
 
               <div>
@@ -9566,8 +9573,13 @@ export default function Home() {
               <div>
                 <div style={{ fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--blue)', fontWeight: 700, letterSpacing: '0.06em', marginBottom: 8 }}>TITULAR O REPRESENTANTE DE LA EXPLOTACIÓN</div>
                 <div style={{ fontSize: 9, color: 'var(--muted)', fontFamily: 'var(--mono)', lineHeight: 1.5, marginBottom: 8 }}>Para SIEX, el titular de la explotación se identifica con el NIF de este apartado; si lo dejas vacío se usará el NIF de los datos generales.</div>
-                <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 8, marginBottom: 8 }}>
-                  {campoDE('titularNombre', 'Nombre y apellidos')}
+                {deForm.titularNombre.trim().includes(' ') && !(deForm.titularApellido1 || '').trim() && (
+                  <div style={{ fontSize: 10, color: '#6E2417', fontFamily: 'var(--mono)', marginBottom: 8 }}>⚠ Separa el nombre guardado: deja aquí solo el nombre y pasa los apellidos a sus campos.</div>
+                )}
+                <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr 1fr 1fr', gap: 8, marginBottom: 8 }}>
+                  {campoDE('titularNombre', 'Nombre *')}
+                  {campoDE('titularApellido1', '1º apellido *')}
+                  {campoDE('titularApellido2', '2º apellido')}
                   {campoDE('titularNif', 'NIF')}
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr', gap: 8, marginBottom: 8 }}>

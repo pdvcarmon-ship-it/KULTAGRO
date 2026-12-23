@@ -176,6 +176,7 @@ export default function PanelExcelSiex({ supabase, userId, datos, campanas, falt
 
       {seleccion && <div style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--muted)' }}>{incluidos.length} tratamiento(s) fitosanitario(s) y {ventas.length} venta(s) de cosecha en la selección.</div>}
       {antiguos.length > 0 && <div style={aviso}>⚠ {antiguos.length} tratamiento(s) tienen más de 30 días (el más antiguo, del {es(antiguos[0].fecha)}). SIEX no admite la actualización con ellos.</div>}
+      {!(datos.explotacion.titularApellido1 || '').trim() && <div style={aviso}>⚠ El titular no tiene el nombre y los apellidos separados. Complétalo en «Datos de la explotación» antes de descargar.</div>}
       {rezagados.length > 0 && <div style={aviso}>⚠ {rezagados.length} tratamiento(s) se han registrado después de tu última descarga con fecha anterior al inicio elegido. Adelanta el «Desde» si quieres incluirlos.</div>}
 
       <div style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--muted)', lineHeight: 1.6 }}>

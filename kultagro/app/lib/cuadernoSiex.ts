@@ -289,7 +289,7 @@ const celdasDeParte = (d: DatosSiex, parte: Parte): Record<string, Celdas> => {
     E8: e.nombreRazonSocial, N8: e.nif, F9: e.nroRegExplotNacional, L9: e.nroRegExplotAutonomico,
     C10: e.direccion, I10: e.localidad, L10: e.cPostal, N10: e.provincia,
     D11: [e.telefonoFijo, e.telefonoMovil].filter(Boolean).join(' / '), G11: e.email,
-    C13: e.titularNombre, N13: e.titularNif, C14: e.titularDireccion, I14: e.titularLocalidad, L14: e.titularCPostal, N14: e.titularProvincia,
+    C13: e.titularNombre, F13: e.titularApellido1, J13: e.titularApellido2, N13: e.titularNif, C14: e.titularDireccion, I14: e.titularLocalidad, L14: e.titularCPostal, N14: e.titularProvincia,
     D15: e.titularTipoRepresentacion, I15: e.titularTelefono, L15: e.titularEmail,
   }
   // Las celdas sin dato conservan el texto de ayuda de la plantilla

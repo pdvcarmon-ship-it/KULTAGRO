@@ -1,5 +1,6 @@
 'use client'
 
+import { nombreCompletoTitular } from '../lib/titular'
 import { useEffect, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabaseClient'
@@ -20,7 +21,7 @@ interface PersonalLite { id: string; nombre: string; activo: boolean; permisos?:
 interface DatosExplotacionLite {
   nombreRazonSocial?: string; nif?: string; nroRegExplotNacional?: string; nroRegExplotAutonomico?: string
   direccion?: string; localidad?: string; cPostal?: string; provincia?: string; telefonoFijo?: string; telefonoMovil?: string; email?: string
-  titularNombre?: string; titularNif?: string; titularDireccion?: string; titularLocalidad?: string; titularCPostal?: string
+  titularNombre?: string; titularApellido1?: string; titularApellido2?: string; titularNif?: string; titularDireccion?: string; titularLocalidad?: string; titularCPostal?: string
   titularProvincia?: string; titularTipoRepresentacion?: string; titularTelefono?: string; titularEmail?: string
   agrupacionNombre?: string; agrupacionNif?: string; agrupacionNroIdentificacion?: string; agrupacionTipoExplotacion?: string
 }
@@ -894,7 +895,7 @@ export default function AbonadoTab({ session, fincas, misParcelas, campanas, his
         [{ label: 'e-mail', value: de.email || '' }],
       ]
       const titular: { label: string; value: string }[][] = [
-        [{ label: 'Nombre y apellidos', value: de.titularNombre || '' }],
+        [{ label: 'Nombre y apellidos', value: nombreCompletoTitular(de) }],
         [{ label: 'NIF', value: de.titularNif || '' }],
         [{ label: 'Dirección', value: de.titularDireccion || '' }],
         [{ label: 'Localidad', value: de.titularLocalidad || '' }],
