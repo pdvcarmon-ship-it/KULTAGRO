@@ -322,6 +322,8 @@ const celdasDeParte = (d: DatosSiex, parte: Parte): CuadernoSiex => {
   const tratamientos: Celdas = { ...cabecera('F', 'Y'), B4: parte.parcelas.size }
   parte.actuaciones.forEach((a, i) => Object.entries(a).forEach(([col, v]) => { tratamientos[`${col}${9 + i}`] = v as any }))
   const semilla: Celdas = cabecera('E', 'N')
+  // Casillas de la hoja: H7 si se ha tratado semilla, K7 si no (la otra queda vacía)
+  semilla[parte.semilla.length ? 'H7' : 'K7'] = 'X'
   parte.semilla.forEach((a, i) => Object.entries(a).forEach(([col, v]) => { semilla[`${col}${11 + i}`] = v as any }))
 
   const cosecha: Celdas = cabecera('E', 'K')
