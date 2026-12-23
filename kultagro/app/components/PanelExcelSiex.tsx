@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react'
 import { cargarCatalogo, CAT } from '../lib/catalogos'
 import { rellenarPlantilla } from '../lib/plantillaXlsx'
-import { construirCuadernosSiex, tratamientosParaSiex, ventasParaSiex, superaPlazo, type DatosSiex, type Seleccion } from '../lib/cuadernoSiex'
+import { construirCuadernoSiex, tratamientosParaSiex, ventasParaSiex, superaPlazo, type DatosSiex, type Seleccion } from '../lib/cuadernoSiex'
 
 export interface DescargaSiex {
   id: string
@@ -108,8 +108,8 @@ export default function PanelExcelSiex({ supabase, userId, datos, campanas, falt
         console.error(e)
         alert('No se pudo cargar el catálogo de cultivos: el código EPPO irá vacío.')
       }
-      const libros = construirCuadernosSiex({ ...d, bbch, eppo }, seleccion)
-      if (libros.length === 0) { alert('No hay tratamientos ni ventas que descargar con esta selección.'); return }
+      const libro = construirCuadernoSiex({ ...d, bbch, eppo }, seleccion)
+      if (!libro) { alert('No hay tratamientos ni ventas que descargar con esta selección.'); return }
       const res = await fetch('/plantillas/cuaderno_siex.xlsm')
       if (!res.ok) throw new Error('No se encuentra la plantilla en public/plantillas/cuaderno_siex.xlsm')
       const plantilla = await res.arrayBuffer()
@@ -123,15 +123,13 @@ export default function PanelExcelSiex({ supabase, userId, datos, campanas, falt
       const finReal = seleccion.modo === 'intervalo' ? seleccion.hasta : campana?.fechaFin || fechas[fechas.length - 1]
       const hastaReal = finReal > hoyISO() ? hoyISO() : finReal
 
-      for (let i = 0; i < libros.length; i++) {
-        const bytes = await rellenarPlantilla(plantilla, libros[i])
-        const url = URL.createObjectURL(new Blob([bytes as unknown as BlobPart], { type: 'application/vnd.ms-excel.sheet.macroEnabled.12' }))
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `cuaderno_SIEX_${desdeReal}_a_${hastaReal}${libros.length > 1 ? `_parte${i + 1}` : ''}.xlsm`
-        document.body.appendChild(a); a.click(); a.remove()
-        setTimeout(() => URL.revokeObjectURL(url), 5000)
-      }
+      const bytes = await rellenarPlantilla(plantilla, libro.hojas, libro.inserciones)
+      const url = URL.createObjectURL(new Blob([bytes as unknown as BlobPart], { type: 'application/vnd.ms-excel.sheet.macroEnabled.12' }))
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `cuaderno_SIEX_${desdeReal}_a_${hastaReal}.xlsm`
+      document.body.appendChild(a); a.click(); a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 5000)
       await guardarEnHistorico({
         id: crypto.randomUUID(), creado_en: new Date().toISOString(), modo: seleccion.modo,
         fecha_desde: desdeReal, fecha_hasta: hastaReal, campana_nombre: campana?.nombre || null,

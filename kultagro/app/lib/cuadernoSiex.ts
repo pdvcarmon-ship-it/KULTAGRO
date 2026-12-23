@@ -5,6 +5,7 @@
 
 import { esTipoEnviableSiex, SIEX_DIAS_ENVIO } from './siex'
 import { fechaExcel, type Celdas } from './plantillaXlsx'
+import type { Insercion } from './insertarFilas'
 
 const HOJA_INFO = 'xl/worksheets/sheet4.xml'
 const HOJA_PARCELAS = 'xl/worksheets/sheet5.xml'
@@ -12,14 +13,15 @@ const HOJA_TRATAMIENTOS = 'xl/worksheets/sheet6.xml'
 const HOJA_SEMILLA = 'xl/worksheets/sheet7.xml'
 const HOJA_COSECHA = 'xl/worksheets/sheet9.xml'
 
-// Filas disponibles en la plantilla
-const MAX_PARCELAS = 100      // 9..108
-const MAX_ACTUACIONES = 99    // 9..107
-const MAX_SEMILLA = 4         // 11..14
-const MAX_VENTAS = 12         // 7..18
-const MAX_PERSONAS = 5        // 18..22
-const MAX_EQUIPOS = 10        // 26..35
-const MAX_AGRUPACIONES = 1    // 39
+// Última fila de cada tabla en la plantilla. Si hay más datos, se insertan filas detrás.
+const PARCELAS = { primera: 9, ultima: 108 }
+const ACTUACIONES = { primera: 9, ultima: 107 }
+const SEMILLA = { primera: 11, ultima: 14 }
+const VENTAS = { primera: 7, ultima: 18 }
+const PERSONAS = { primera: 18, ultima: 22 }
+const EQUIPOS = { primera: 26, ultima: 35 }
+
+export interface CuadernoSiex { hojas: Record<string, Celdas>; inserciones: Insercion[] }
 
 export type Seleccion =
   | { modo: 'intervalo'; desde: string; hasta: string }
@@ -149,8 +151,8 @@ interface Parte {
 }
 const parteVacia = (): Parte => ({ parcelas: new Map(), actuaciones: [], semilla: [], ventas: [], personas: [], equipos: [] })
 
-// Devuelve las celdas de cada fichero. Si no cabe todo en una plantilla, se reparte en varios.
-export const construirCuadernosSiex = (d: DatosSiex, s: Seleccion): Record<string, Celdas>[] => {
+// Devuelve las celdas de un único fichero y las filas que hay que añadir a la plantilla
+export const construirCuadernoSiex = (d: DatosSiex, s: Seleccion): CuadernoSiex | null => {
   const tratamientos = tratamientosParaSiex(d, s)
   const alternativas = d.tareas.filter(x => x.tipo === 'Alternativa no química' && x.estado === 'realizada' &&
     enSeleccion(x.fechaPrevista, x.campanaId, s) && enFincas(x, d.parcelas, d.fincaIds))
@@ -160,7 +162,7 @@ export const construirCuadernosSiex = (d: DatosSiex, s: Seleccion): Record<strin
   ].sort((a, b) => a.fecha.localeCompare(b.fecha))
 
   const visibles = d.parcelas.filter(p => d.fincaIds.length === 0 || d.fincaIds.includes(p.fincaId))
-  const partes: Parte[] = [parteVacia()]
+  const parte = parteVacia()
 
   for (const { t, alt, fecha } of items) {
     const filas = (t.parcelaIds || []).flatMap((id: string) => {
@@ -171,28 +173,19 @@ export const construirCuadernosSiex = (d: DatosSiex, s: Seleccion): Record<strin
     if (filas.length === 0) continue
     const semilla = !alt && esSemilla(t)
 
-    let parte = partes[partes.length - 1]
-    const nuevas = filas.filter((f: any) => !parte.parcelas.has(f.clave)).length
-    const lleno = parte.parcelas.size + nuevas > MAX_PARCELAS ||
-      (semilla ? parte.semilla.length + filas.length > MAX_SEMILLA : parte.actuaciones.length + filas.length > MAX_ACTUACIONES)
-    if (lleno && (parte.actuaciones.length || parte.semilla.length)) partes.push(parte = parteVacia())
-
     const aplicadorId: string | undefined = alt ? undefined : t.aplicadoPor
     const equiposIds: string[] = alt ? [] : (t.equipoIds || [])
     const extra: string[] = []
     let T: number | null = null, V: number | null = null
     if (aplicadorId && d.personal.some(x => x.id === aplicadorId)) {
-      if (!parte.personas.includes(aplicadorId) && parte.personas.length < MAX_PERSONAS) parte.personas.push(aplicadorId)
-      const i = parte.personas.indexOf(aplicadorId)
-      if (i >= 0) T = i + 1
-      else extra.push(`Aplicador: ${d.personal.find(x => x.id === aplicadorId).nombre}`)
+      if (!parte.personas.includes(aplicadorId)) parte.personas.push(aplicadorId)
+      T = parte.personas.indexOf(aplicadorId) + 1
     }
     equiposIds.forEach(id => {
       const e = d.equipos.find(x => x.id === id)
       if (!e) return
-      if (!parte.equipos.includes(id) && parte.equipos.length < MAX_EQUIPOS) parte.equipos.push(id)
-      const i = parte.equipos.indexOf(id)
-      if (i >= 0 && V === null) V = i + 1
+      if (!parte.equipos.includes(id)) parte.equipos.push(id)
+      if (V === null) V = parte.equipos.indexOf(id) + 1
       else extra.push(`Equipo: ${e.nombre}${e.nroRoma ? ` (ROMA ${e.nroRoma})` : ''}`)
     })
 
@@ -240,16 +233,11 @@ export const construirCuadernosSiex = (d: DatosSiex, s: Seleccion): Record<strin
   }
 
   // --- Cosecha comercializada ---
-  let destino = 0
   for (const lineas of ventasParaSiex(d, s)) {
     const filas = lineas.flatMap(({ cosecha }) => {
       const p = d.parcelas.find(x => x.id === cosecha.parcelaId)
       return filasDeParcela(d, p, cosecha.campanaId)
     })
-    const cabe = (x: Parte) => x.ventas.length < MAX_VENTAS &&
-      x.parcelas.size + new Set(filas.filter(f => !x.parcelas.has(f.clave)).map(f => f.clave)).size <= MAX_PARCELAS
-    while (partes[destino] && !cabe(partes[destino])) destino++
-    const parte = partes[destino] || (partes[destino] = parteVacia())
     const ordenes = filas.map(({ clave, fila }) => {
       if (!parte.parcelas.has(clave)) parte.parcelas.set(clave, { ...fila, orden: parte.parcelas.size + 1 })
       return parte.parcelas.get(clave)!.orden
@@ -265,18 +253,29 @@ export const construirCuadernosSiex = (d: DatosSiex, s: Seleccion): Record<strin
     })
   }
 
-  return partes.filter(p => p.actuaciones.length || p.semilla.length || p.ventas.length).map(parte => {
-    // Al descargar una campaña entera se incluyen también sus parcelas sin tratamientos
-    if (s.modo === 'campana') {
-      visibles.forEach(p => filasDeParcela(d, p, s.campanaId).forEach(({ clave, fila }) => {
-        if (!parte.parcelas.has(clave) && parte.parcelas.size < MAX_PARCELAS) parte.parcelas.set(clave, { ...fila, orden: parte.parcelas.size + 1 })
-      }))
-    }
-    return celdasDeParte(d, parte)
-  })
+  if (!parte.actuaciones.length && !parte.semilla.length && !parte.ventas.length) return null
+  // Al descargar una campaña entera se incluyen también sus parcelas sin tratamientos
+  if (s.modo === 'campana') {
+    visibles.forEach(p => filasDeParcela(d, p, s.campanaId).forEach(({ clave, fila }) => {
+      if (!parte.parcelas.has(clave)) parte.parcelas.set(clave, { ...fila, orden: parte.parcelas.size + 1 })
+    }))
+  }
+  return celdasDeParte(d, parte)
 }
 
-const celdasDeParte = (d: DatosSiex, parte: Parte): Record<string, Celdas> => {
+const celdasDeParte = (d: DatosSiex, parte: Parte): CuadernoSiex => {
+  const extra = (total: number, t: { primera: number; ultima: number }) => Math.max(0, total - (t.ultima - t.primera + 1))
+  const masPersonas = extra(parte.personas.length, PERSONAS)
+  const masEquipos = extra(parte.equipos.length, EQUIPOS)
+  // El orden importa: lo insertado arriba desplaza las tablas de debajo
+  const inserciones: Insercion[] = [
+    { hoja: HOJA_INFO, ultimaFila: PERSONAS.ultima, n: masPersonas },
+    { hoja: HOJA_INFO, ultimaFila: EQUIPOS.ultima + masPersonas, n: masEquipos },
+    { hoja: HOJA_PARCELAS, ultimaFila: PARCELAS.ultima, n: extra(parte.parcelas.size, PARCELAS) },
+    { hoja: HOJA_TRATAMIENTOS, ultimaFila: ACTUACIONES.ultima, n: extra(parte.actuaciones.length, ACTUACIONES) },
+    { hoja: HOJA_SEMILLA, ultimaFila: SEMILLA.ultima, n: extra(parte.semilla.length, SEMILLA) },
+    { hoja: HOJA_COSECHA, ultimaFila: VENTAS.ultima, n: extra(parte.ventas.length, VENTAS) },
+  ].filter(i => i.n > 0)
   const e = d.explotacion
   const fechas = [...parte.actuaciones.map(a => a.I), ...parte.semilla.map(a => a.B?.fecha), ...(parte.actuaciones.length || parte.semilla.length ? [] : parte.ventas.map(a => a.B?.fecha))].filter(Boolean) as number[]
   const apertura = fechas.length ? Math.min(...fechas) : null
@@ -294,10 +293,11 @@ const celdasDeParte = (d: DatosSiex, parte: Parte): Record<string, Celdas> => {
   }
   // Las celdas sin dato conservan el texto de ayuda de la plantilla
   Object.keys(info).forEach(k => { if (!info[k]) delete info[k] })
-  if (MAX_AGRUPACIONES && (e.agrupacionNombre || e.agrupacionNif)) {
-    info.B39 = [e.agrupacionNombre, e.agrupacionNif].filter(Boolean).join(' — ')
-    info.K39 = e.agrupacionNroIdentificacion
-    info.M39 = e.agrupacionTipoExplotacion
+  if ((e.agrupacionNombre || e.agrupacionNif)) {
+    const fila = 39 + masPersonas + masEquipos
+    info[`B${fila}`] = [e.agrupacionNombre, e.agrupacionNif].filter(Boolean).join(' — ')
+    info[`K${fila}`] = e.agrupacionNroIdentificacion
+    info[`M${fila}`] = e.agrupacionTipoExplotacion
   }
   parte.personas.forEach((id, i) => {
     const p = d.personal.find(x => x.id === id)
@@ -309,8 +309,8 @@ const celdasDeParte = (d: DatosSiex, parte: Parte): Record<string, Celdas> => {
   parte.equipos.forEach((id, i) => {
     const q = d.equipos.find(x => x.id === id)
     Object.assign(info, {
-      [`B${26 + i}`]: i + 1, [`C${26 + i}`]: `${q.tipo}${q.subtipo ? ' ' + q.subtipo : ''} — ${q.nombre}`,
-      [`I${26 + i}`]: q.nroRoma || '', [`L${26 + i}`]: fechaExcel(q.fechaAdquisicion), [`N${26 + i}`]: fechaExcel(q.fechaUltimaInspeccion),
+      [`B${EQUIPOS.primera + masPersonas + i}`]: i + 1, [`C${EQUIPOS.primera + masPersonas + i}`]: `${q.tipo}${q.subtipo ? ' ' + q.subtipo : ''} — ${q.nombre}`,
+      [`I${EQUIPOS.primera + masPersonas + i}`]: q.nroRoma || '', [`L${EQUIPOS.primera + masPersonas + i}`]: fechaExcel(q.fechaAdquisicion), [`N${EQUIPOS.primera + masPersonas + i}`]: fechaExcel(q.fechaUltimaInspeccion),
     })
   })
 
@@ -327,5 +327,8 @@ const celdasDeParte = (d: DatosSiex, parte: Parte): Record<string, Celdas> => {
   const cosecha: Celdas = cabecera('E', 'K')
   parte.ventas.forEach((a, i) => Object.entries(a).forEach(([col, v]) => { cosecha[`${col}${7 + i}`] = v as any }))
 
-  return { [HOJA_COSECHA]: cosecha, [HOJA_INFO]: info, [HOJA_PARCELAS]: parcelas, [HOJA_TRATAMIENTOS]: tratamientos, [HOJA_SEMILLA]: semilla }
+  return {
+    hojas: { [HOJA_COSECHA]: cosecha, [HOJA_INFO]: info, [HOJA_PARCELAS]: parcelas, [HOJA_TRATAMIENTOS]: tratamientos, [HOJA_SEMILLA]: semilla },
+    inserciones,
+  }
 }

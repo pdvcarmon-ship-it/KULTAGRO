@@ -5,6 +5,8 @@
 // y protecciones al volver a guardar.
 
 // { fecha } = número de serie que además necesita formato de fecha (la plantilla no lo trae en esa celda)
+import { insertarFilas, separarCompartidas, type HojaXml, type Insercion } from './insertarFilas'
+
 export type Valor = string | number | { fecha: number } | null | undefined
 export type Celdas = Record<string, Valor>   // { 'B9': 1, 'C9': 'texto' }
 
@@ -42,11 +44,6 @@ const aplicarFormatoFecha = (xml: string, estilos: string, refs: string[], cache
   }
   return { xml, estilos }
 }
-
-const separarFormulaJ = (xml: string) => xml.replace(
-  /(<c r="J(\d+)"[^>]*>)<f t="shared"[^>]*?(?:\/>|>[^<]*<\/f>)/g,
-  (_m, apertura, fila) => `${apertura}<f>IF(I${fila}="","",+I${fila})</f>`,
-)
 
 const escribirCelda = (xml: string, ref: string, valor: Valor, compartidas: string[]): string => {
   const [, col, fila] = /^([A-Z]+)(\d+)$/.exec(ref)!
@@ -88,7 +85,8 @@ const escribirCelda = (xml: string, ref: string, valor: Valor, compartidas: stri
 }
 
 // hojas: { 'xl/worksheets/sheet4.xml': { E3: '...' } }
-export const rellenarPlantilla = async (plantilla: ArrayBuffer | Uint8Array, hojas: Record<string, Celdas>): Promise<Uint8Array> => {
+// `inserciones` amplía las tablas antes de escribir; las celdas van ya con su posición final
+export const rellenarPlantilla = async (plantilla: ArrayBuffer | Uint8Array, hojas: Record<string, Celdas>, inserciones: Insercion[] = []): Promise<Uint8Array> => {
   const JSZip = (await import('jszip')).default
   const zip = await JSZip.loadAsync(plantilla)
   const leer = async (ruta: string) => {
@@ -103,8 +101,20 @@ export const rellenarPlantilla = async (plantilla: ArrayBuffer | Uint8Array, hoj
   let estilos = await leer('xl/styles.xml')
   const estilosFecha = new Map<string, number>()
 
-  for (const [ruta, celdas] of Object.entries(hojas)) {
-    let xml = separarFormulaJ(await leer(ruta))
+  // Se cargan todas las hojas porque unas referencian filas de otras
+  let libro = await leer('xl/workbook.xml')
+  const rels = await leer('xl/_rels/workbook.xml.rels')
+  const todas: Record<string, HojaXml> = {}
+  for (const [, nombre, rid] of Array.from(libro.matchAll(/<sheet name="([^"]*)"[^>]*?r:id="([^"]*)"/g))) {
+    const rel = (rels.match(/<Relationship [^>]*>/g) || []).find(r => r.includes(`Id="${rid}"`))!
+    const ruta = 'xl/' + /Target="(?:\/xl\/)?([^"]*)"/.exec(rel)![1]
+    todas[ruta] = { nombre: nombre.replace(/&amp;/g, '&'), xml: separarCompartidas(await leer(ruta)) }
+  }
+  for (const i of inserciones) libro = insertarFilas(todas, libro, i)
+
+  for (const [ruta, { xml: original }] of Object.entries(todas)) {
+    const celdas = hojas[ruta] || {}
+    let xml = original
     const fechas: string[] = []
     for (const [ref, valor] of Object.entries(celdas)) {
       if (valor && typeof valor === 'object') fechas.push(ref)
@@ -124,7 +134,7 @@ export const rellenarPlantilla = async (plantilla: ArrayBuffer | Uint8Array, hoj
   zip.remove('xl/calcChain.xml')
   zip.file('[Content_Types].xml', (await leer('[Content_Types].xml')).replace(/<Override[^>]*calcChain[^>]*\/>/, ''))
   zip.file('xl/_rels/workbook.xml.rels', (await leer('xl/_rels/workbook.xml.rels')).replace(/<Relationship [^>]*calcChain[^>]*\/>/, ''))
-  zip.file('xl/workbook.xml', (await leer('xl/workbook.xml')).replace(/<calcPr(?![^>]*fullCalcOnLoad)/, '<calcPr fullCalcOnLoad="1"'))
+  zip.file('xl/workbook.xml', libro.replace(/<calcPr(?![^>]*fullCalcOnLoad)/, '<calcPr fullCalcOnLoad="1"'))
 
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
 }
