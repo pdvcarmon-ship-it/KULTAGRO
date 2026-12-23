@@ -1,5 +1,6 @@
 'use client'
 
+import PanelExcelSiex from './components/PanelExcelSiex'
 import dynamic from 'next/dynamic'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import type { CSSProperties } from 'react'
@@ -1295,6 +1296,7 @@ export default function Home() {
   const [cuadernoCampanaId, setCuadernoCampanaId] = useState('')
   const [cuadernoFincaIds, setCuadernoFincaIds] = useState<string[]>([])
   const [generandoCuaderno, setGenerandoCuaderno] = useState(false)
+  const [cuadernoFormato, setCuadernoFormato] = useState<'word' | 'excel'>('word')
   const [equipoDetalleId, setEquipoDetalleId] = useState<string | null>(null)
   const [formEquipo, setFormEquipo] = useState(false)
   const [equipoEditar, setEquipoEditar] = useState<Equipo | null>(null)
@@ -9412,10 +9414,18 @@ export default function Home() {
               <button onClick={() => setCuadernoModalVisible(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text)', cursor: 'pointer', fontSize: 18, lineHeight: 1 }}>✕</button>
             </div>
             <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', lineHeight: 1.6 }}>
-                Genera el Cuaderno de Campo en Word con los tratamientos y parcelas de la campaña y las fincas seleccionadas. Solo se incluyen los cultivos asociados a esa campaña (actuales o históricos).
+              <div style={{ display: 'flex', gap: 8 }}>
+                {(['word', 'excel'] as const).map(f => (
+                  <button key={f} onClick={() => setCuadernoFormato(f)}
+                    style={{ flex: 1, padding: 10, borderRadius: 8, background: 'var(--surface2)', border: `1px solid ${cuadernoFormato === f ? 'var(--green)' : 'var(--border)'}`, color: 'var(--text)', fontFamily: 'var(--mono)', fontSize: 12, fontWeight: cuadernoFormato === f ? 700 : 400, cursor: 'pointer' }}>
+                    {f === 'word' ? 'Word' : 'Excel (SIEX)'}
+                  </button>
+                ))}
               </div>
-              <div>
+              {cuadernoFormato === 'word' && <div style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', lineHeight: 1.6 }}>
+                Genera el Cuaderno de Campo en Word con los tratamientos y parcelas de la campaña y las fincas seleccionadas. Solo se incluyen los cultivos asociados a esa campaña (actuales o históricos).
+              </div>}
+              {cuadernoFormato === 'word' && <div>
                 <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase' }}>Campaña</label>
                 {campanas.length === 0 ? (
                   <div style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)' }}>No hay campañas creadas — crea una campaña antes de generar el cuaderno.</div>
@@ -9426,7 +9436,7 @@ export default function Home() {
                     {campanas.map(c => <option key={c.id} value={c.id}>{c.nombre}{campanaFinalizada(c) ? ' (finalizada)' : ''}</option>)}
                   </select>
                 )}
-              </div>
+              </div>}
               <div>
                 <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase' }}>
                   Fincas {fincas.length > 0 && <span style={{ color: '#6E2417', textTransform: 'none' }}>*</span>}
@@ -9479,14 +9489,35 @@ export default function Home() {
                 style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--text)', background: 'transparent', border: 'none', cursor: cuadernoFincaIds.length === 0 ? 'default' : 'pointer', textDecoration: cuadernoFincaIds.length === 0 ? 'none' : 'underline', alignSelf: 'flex-start', padding: 0 }}>
                 🌾 {cuadernoFincaIds.length === 0 ? 'Elige una finca para editar sus datos de la explotación' : `Editar datos de la explotación (${cuadernoFincaIds.length === 1 ? fincas.find(f => f.id === cuadernoFincaIds[0])?.nombre : `${cuadernoFincaIds.length} fincas`})`}
               </button>
+              {cuadernoFormato === 'excel' && (() => {
+                const fincasSel = fincas.filter(f => cuadernoFincaIds.includes(f.id))
+                const de = (fincasSel.length ? fincasSel : fincas).map(f => datosExplotacionPorFinca[f.id]).find(Boolean) || DATOS_EXPLOTACION_VACIO
+                return (
+                  <PanelExcelSiex
+                    supabase={supabase} userId={session?.user?.id} campanas={campanas}
+                    faltanFincas={fincas.length > 0 && cuadernoFincaIds.length === 0}
+                    onCancelar={() => setCuadernoModalVisible(false)}
+                    datos={{
+                      tratamientos, tareas, parcelas: misParcelas, historicoCultivos, personal, equipos, cosechas, comercializaciones,
+                      explotacion: de as unknown as Record<string, string>,
+                      nombreExplotacion: de.nombreRazonSocial || fincasSel.map(f => f.nombre).join(', '),
+                      fincaIds: cuadernoFincaIds,
+                      dosisPorHectarea: (t: any) => {
+                        const r = dosisACanonico(Number(t.dosis || '0'), t.unidadDosis as UnidadDosis, { litrosCaldoHa: t.litrosCaldoHa ? Number(t.litrosCaldoHa) : undefined })
+                        return r.ok ? { valor: r.valor, unidad: r.fase === 'masa' ? 'Kg/ha' : 'L/ha' } : null
+                      },
+                    }}
+                  />
+                )
+              })()}
             </div>
-            <div style={{ padding: '14px 20px', borderTop: '1px solid var(--border)', display: 'flex', gap: 10 }}>
+            {cuadernoFormato === 'word' && <div style={{ padding: '14px 20px', borderTop: '1px solid var(--border)', display: 'flex', gap: 10 }}>
               <button onClick={generarCuaderno} disabled={generandoCuaderno || !cuadernoCampanaId || (fincas.length > 0 && cuadernoFincaIds.length === 0)}
                 style={{ flex: 1, padding: 11, borderRadius: 8, background: 'var(--green)', border: 'none', color: 'var(--bg)', fontFamily: 'var(--mono)', fontWeight: 700, fontSize: 13, cursor: (generandoCuaderno || !cuadernoCampanaId || (fincas.length > 0 && cuadernoFincaIds.length === 0)) ? 'default' : 'pointer', opacity: (generandoCuaderno || !cuadernoCampanaId || (fincas.length > 0 && cuadernoFincaIds.length === 0)) ? 0.6 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                 {generandoCuaderno ? <><span className="spinner"/> GENERANDO...</> : '⬇ DESCARGAR WORD'}
               </button>
               <button onClick={() => setCuadernoModalVisible(false)} style={{ flex: 1, padding: 11, borderRadius: 8, background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)', fontFamily: 'var(--mono)', fontSize: 13, cursor: 'pointer' }}>Cancelar</button>
-            </div>
+            </div>}
           </div>
         </div>
       )}
