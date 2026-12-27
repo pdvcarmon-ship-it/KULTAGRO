@@ -1,6 +1,7 @@
 'use client'
 
 import PanelExcelSiex from './components/PanelExcelSiex'
+import { NIVELES_CAPACITACION, FUNCIONES_RECOMENDADOR, normalizarNivel, esAsesor, tipoCarneSiex } from './lib/nivelCapacitacion'
 import { nombreCompletoTitular } from './lib/titular'
 import dynamic from 'next/dynamic'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
@@ -118,7 +119,6 @@ const FUNCIONES_PERSONAL = [
   'Gestor',
 ]
 
-const FUNCIONES_RECOMENDADOR = ['Asesor en gestión integrada de plagas','Asesor fitosanitario','Ingeniero agrónomo / Ingeniero técnico agrícola','Gestor']
 const FUNCIONES_APLICADOR = ['Aplicador de fitosanitarios','Peón','Encargado']
 
 const TIPOS_CONTRATO = ['Fijo','Fijo discontinuo','Externo']
@@ -1768,7 +1768,8 @@ export default function Home() {
     // con telefono/email) -> lo volcamos en Contacto, el usuario puede
     // corregirlo a mano si no encaja.
     if (registro.datos_contacto) setPTelefono(registro.datos_contacto)
-    if (registro.nivel_capacitacion_caducidad_carnet) setPNivelCapacitacion(registro.nivel_capacitacion_caducidad_carnet)
+    const nivel = normalizarNivel(registro.nivel_capacitacion_caducidad_carnet)
+    if (nivel) setPNivelCapacitacion(nivel)
     setShowVerifRomaRopo(false)
   }
 
@@ -2090,7 +2091,7 @@ export default function Home() {
     setPersonalEditar(p || null)
     setPNombre(p?.nombre || ''); setPDni(p?.dni || '')
     setPTelefono(p?.telefono || ''); setPDireccion(p?.direccion || '')
-    setPRopo(p?.nroRopo || ''); setPNivelCapacitacion(p?.nivelCapacitacion || '')
+    setPRopo(p?.nroRopo || ''); setPNivelCapacitacion(normalizarNivel(p?.nivelCapacitacion) || p?.nivelCapacitacion || '')
     setPFunciones(p?.funciones || [])
     setPContrato(p?.tipoContrato || ''); setPFincaIds(p?.fincaIds || []); setPError('')
     setFormPersonal(true)
@@ -2658,8 +2659,8 @@ export default function Home() {
         .filter(Boolean) as string[][]
 
       // --- 1.2 Personas/empresas que intervienen en tratamientos fitosanitarios ---
-      const personalRelevante = personal.filter(p => esAplicador(p) || esRecomendador(p))
-      const filas12 = personalRelevante.map((p, i) => [String(i + 1), p.nombre, p.dni || '', p.nroRopo || '', p.nivelCapacitacion || '', esRecomendador(p) ? 'X' : ''])
+      const personalRelevante = personal.filter(p => esAplicador(p) || esAsesor(p))
+      const filas12 = personalRelevante.map((p, i) => [String(i + 1), p.nombre, p.dni || '', p.nroRopo || '', tipoCarneSiex(p.nivelCapacitacion).trim(), esAsesor(p) ? 'X' : ''])
 
       // --- 1.3 / 1.4 Equipos de aplicación realmente usados en los tratamientos del año/fincas
       // elegidos, separados en propios y externos de la explotación ---
@@ -2740,7 +2741,7 @@ export default function Home() {
           numero: '1.2', titulo: 'PERSONAS O EMPRESAS QUE INTERVIENEN EN EL TRATAMIENTO CON PRODUCTOS FITOSANITARIOS',
           headers: ['Nº orden', 'Nombre y apellidos / Empresas de servicios', 'NIF', 'Nº Inscripción ROPO', 'Tipo de carné', 'Asesor'],
           colWidths: [1, 3.2, 1.4, 1.6, 1.6, 1], rows: filas12, filasVaciasMin: 4,
-          notas: ['Se marca "Asesor" cuando la persona tiene asignada una función de asesoramiento fitosanitario.'],
+          notas: ['Se marca "Asesor" cuando la persona tiene ese nivel de capacitación o una función de asesoramiento fitosanitario.'],
           saltoPaginaAntes: true,
         },
         {
@@ -8425,7 +8426,6 @@ export default function Home() {
                       { label: 'Nro ROPO', val: pRopo, set: setPRopo, ph: 'Numero registro oficial', max: SIEX_MAX_ROPO,
                         nota: !pRopo.trim() && pFunciones.some(f => FUNCIONES_APLICADOR.includes(f) || FUNCIONES_RECOMENDADOR.includes(f))
                           ? 'Sin ROPO propio esta persona no podrá figurar como aplicador ni como asesor en tratamientos que se envían a SIEX.' : undefined },
-                      { label: 'Nivel de capacitación', val: pNivelCapacitacion, set: setPNivelCapacitacion, ph: 'Nivel cualificado (caducidad)' },
                     ] as { label: string; val: string; set: (v: string) => void; ph: string; max?: number; nota?: string }[]).map(f => (
                       <div key={f.label}>
                         <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>{f.label}</label>
@@ -8433,6 +8433,15 @@ export default function Home() {
                         {f.nota && <div style={{ fontSize: 9, color: '#8A4B12', fontFamily: 'var(--mono)', marginTop: 3, lineHeight: 1.4 }}>{f.nota}</div>}
                       </div>
                     ))}
+                    <div>
+                      <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>Nivel de capacitación</label>
+                      <select value={pNivelCapacitacion} onChange={e => setPNivelCapacitacion(e.target.value)} style={{ width: '100%', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 6, padding: '9px 12px', color: 'var(--text)', fontSize: 13, fontFamily: 'var(--sans)', outline: 'none' }}>
+                        <option value="">Sin indicar</option>
+                        {NIVELES_CAPACITACION.map(n => <option key={n} value={n}>{n}</option>)}
+                        {/* Texto libre guardado antes de la lista: se conserva hasta que se elija otro */}
+                        {pNivelCapacitacion && !(NIVELES_CAPACITACION as readonly string[]).includes(pNivelCapacitacion) && <option value={pNivelCapacitacion}>{pNivelCapacitacion} (valor anterior)</option>}
+                      </select>
+                    </div>
                     {/* Funciones - seleccion multiple */}
                     <div>
                       <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>Funciones * (puede seleccionar varias)</label>
