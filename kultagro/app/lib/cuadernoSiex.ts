@@ -6,7 +6,6 @@
 import { esTipoEnviableSiex, SIEX_DIAS_ENVIO } from './siex'
 import { fechaExcel, type Celdas } from './plantillaXlsx'
 import type { Insercion } from './insertarFilas'
-import { esAsesor, tipoCarneSiex } from './nivelCapacitacion'
 
 const HOJA_INFO = 'xl/worksheets/sheet4.xml'
 const HOJA_PARCELAS = 'xl/worksheets/sheet5.xml'
@@ -39,6 +38,7 @@ export interface DatosSiex {
   comercializaciones?: any[]
   eppo?: Record<string, string>   // código SIEX de cultivo → código EPPO
   explotacion: Record<string, string>
+  puntosAgua?: (parcelaId: string) => { incluido: string; distancia: string; utm: string; nombre: string } | null
   nombreExplotacion: string
   fincaIds: string[]          // vacío = todas
   bbch?: Record<string, number>   // código SIEX de estado fenológico → estadio BBCH (0, 10 … 90)
@@ -120,6 +120,7 @@ const filasDeParcela = (d: DatosSiex, p: any, campanaId?: string): { clave: stri
   const recoleccion = (d.cosechas || [])
     .filter(x => x.parcelaId === p.id && x.campanaId === (campanaId || p.campanaId))
     .map(x => x.fechaCosecha as string).sort().pop()
+  const agua = d.puntosAgua?.(p.id)
   const suma = recintos.reduce((a, r) => a + (Number(r.supHa) || 0), 0) || p.supHa || 0
   return recintos.map((r, i) => {
     const supSigpac = Number(r.supHa) || 0
@@ -136,6 +137,7 @@ const filasDeParcela = (d: DatosSiex, p: any, campanaId?: string): { clave: stri
           P: d.eppo?.[c.cultivoCodigo] || '', Q: fechaExcel(c.fechaPlantacion), R: fechaExcel(recoleccion), S: SECANO[p.secanoRegadio] || '', T: AMBIENTE[p.tipoCultivoAmbiente] || '',
           U: p.sistAsesoramientoGip === 'AE' ? 'SI' : '', V: ['PI', 'ATRIAS'].includes(p.sistAsesoramientoGip) ? 'SI' : '',
           W: p.sistAsesoramientoGip === 'AS' ? 'SI' : '',
+          Y: agua?.incluido || '', Z: agua?.distancia || '', AA: agua?.utm || '', AB: agua?.nombre || '',
         },
       },
     }
@@ -255,8 +257,6 @@ export const construirCuadernoSiex = (d: DatosSiex, s: Seleccion): CuadernoSiex 
   }
 
   if (!parte.actuaciones.length && !parte.semilla.length && !parte.ventas.length) return null
-  // 1.2: además de los aplicadores de los tratamientos, figuran todos los asesores
-  d.personal.filter(esAsesor).forEach(p => { if (!parte.personas.includes(p.id)) parte.personas.push(p.id) })
   // Al descargar una campaña entera se incluyen también sus parcelas sin tratamientos
   if (s.modo === 'campana') {
     visibles.forEach(p => filasDeParcela(d, p, s.campanaId).forEach(({ clave, fila }) => {
@@ -306,8 +306,7 @@ const celdasDeParte = (d: DatosSiex, parte: Parte): CuadernoSiex => {
     const p = d.personal.find(x => x.id === id)
     Object.assign(info, {
       [`B${18 + i}`]: i + 1, [`C${18 + i}`]: p.nombre, [`G${18 + i}`]: p.dni || '',
-      [`H${18 + i}`]: p.nroRopo || '', [`J${18 + i}`]: tipoCarneSiex(p.nivelCapacitacion),
-      [`L${18 + i}`]: esAsesor(p) ? 'X' : '',
+      [`H${18 + i}`]: p.nroRopo || '', [`J${18 + i}`]: p.nivelCapacitacion || '',
     })
   })
   parte.equipos.forEach((id, i) => {
