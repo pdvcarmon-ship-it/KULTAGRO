@@ -1,0 +1,39 @@
+name: Actualizar usos y dosis
+
+on:
+  schedule:
+    - cron: "0 6 * * 2"   # martes, 06:00 UTC (el repositorio de origen se actualiza los lunes)
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  actualizar:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: kultagro
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - run: npm ci
+      - name: Descargar el Excel
+        env:
+          TOKEN: ${{ secrets.FITO_TOKEN }}   # solo necesario si el repositorio es privado
+        run: |
+          curl --fail -sSL ${TOKEN:+-H "Authorization: Bearer $TOKEN"} \
+            -H "Accept: application/vnd.github.raw+json" \
+            "https://api.github.com/repos/pdvcarmon-ship-it/kampo-fito-updater/contents/data/Fichas_tecnicas_-_usos_y_dosis.xlsx" \
+            -o /tmp/usos.xlsx
+      - run: node scripts/sync-usos.mjs /tmp/usos.xlsx
+      - name: Guardar si ha cambiado
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data/usos
+          git diff --cached --quiet && { echo "Sin cambios"; exit 0; }
+          git commit -m "Actualización semanal de usos y dosis"
+          git pull --rebase && git push
