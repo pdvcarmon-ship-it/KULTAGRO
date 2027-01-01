@@ -1,7 +1,7 @@
 'use client'
 
+import FichaDosisMaxima from './components/FichaDosisMaxima'
 import PanelExcelSiex from './components/PanelExcelSiex'
-import { NIVELES_CAPACITACION, FUNCIONES_RECOMENDADOR, normalizarNivel, esAsesor, tipoCarneSiex } from './lib/nivelCapacitacion'
 import { nombreCompletoTitular } from './lib/titular'
 import dynamic from 'next/dynamic'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
@@ -119,6 +119,7 @@ const FUNCIONES_PERSONAL = [
   'Gestor',
 ]
 
+const FUNCIONES_RECOMENDADOR = ['Asesor en gestión integrada de plagas','Asesor fitosanitario','Ingeniero agrónomo / Ingeniero técnico agrícola','Gestor']
 const FUNCIONES_APLICADOR = ['Aplicador de fitosanitarios','Peón','Encargado']
 
 const TIPOS_CONTRATO = ['Fijo','Fijo discontinuo','Externo']
@@ -997,7 +998,6 @@ export default function Home() {
   // Form tratamiento
   const [formTrat, setFormTrat] = useState(false)
   const [tratEditar, setTratEditar] = useState<Tratamiento | null>(null)
-  const [tratParcelaCtx, setTratParcelaCtx] = useState<string | null>(null) // parcela ctx si viene desde ficha
   const [tTipo, setTTipo] = useState('')
   const [tCampanaId, setTCampanaId] = useState('')
   const [tProducto, setTProducto] = useState('')
@@ -1768,8 +1768,7 @@ export default function Home() {
     // con telefono/email) -> lo volcamos en Contacto, el usuario puede
     // corregirlo a mano si no encaja.
     if (registro.datos_contacto) setPTelefono(registro.datos_contacto)
-    const nivel = normalizarNivel(registro.nivel_capacitacion_caducidad_carnet)
-    if (nivel) setPNivelCapacitacion(nivel)
+    if (registro.nivel_capacitacion_caducidad_carnet) setPNivelCapacitacion(registro.nivel_capacitacion_caducidad_carnet)
     setShowVerifRomaRopo(false)
   }
 
@@ -2091,7 +2090,7 @@ export default function Home() {
     setPersonalEditar(p || null)
     setPNombre(p?.nombre || ''); setPDni(p?.dni || '')
     setPTelefono(p?.telefono || ''); setPDireccion(p?.direccion || '')
-    setPRopo(p?.nroRopo || ''); setPNivelCapacitacion(normalizarNivel(p?.nivelCapacitacion) || p?.nivelCapacitacion || '')
+    setPRopo(p?.nroRopo || ''); setPNivelCapacitacion(p?.nivelCapacitacion || '')
     setPFunciones(p?.funciones || [])
     setPContrato(p?.tipoContrato || ''); setPFincaIds(p?.fincaIds || []); setPError('')
     setFormPersonal(true)
@@ -2659,8 +2658,8 @@ export default function Home() {
         .filter(Boolean) as string[][]
 
       // --- 1.2 Personas/empresas que intervienen en tratamientos fitosanitarios ---
-      const personalRelevante = personal.filter(p => esAplicador(p) || esAsesor(p))
-      const filas12 = personalRelevante.map((p, i) => [String(i + 1), p.nombre, p.dni || '', p.nroRopo || '', tipoCarneSiex(p.nivelCapacitacion).trim(), esAsesor(p) ? 'X' : ''])
+      const personalRelevante = personal.filter(p => esAplicador(p) || esRecomendador(p))
+      const filas12 = personalRelevante.map((p, i) => [String(i + 1), p.nombre, p.dni || '', p.nroRopo || '', p.nivelCapacitacion || '', esRecomendador(p) ? 'X' : ''])
 
       // --- 1.3 / 1.4 Equipos de aplicación realmente usados en los tratamientos del año/fincas
       // elegidos, separados en propios y externos de la explotación ---
@@ -2741,7 +2740,7 @@ export default function Home() {
           numero: '1.2', titulo: 'PERSONAS O EMPRESAS QUE INTERVIENEN EN EL TRATAMIENTO CON PRODUCTOS FITOSANITARIOS',
           headers: ['Nº orden', 'Nombre y apellidos / Empresas de servicios', 'NIF', 'Nº Inscripción ROPO', 'Tipo de carné', 'Asesor'],
           colWidths: [1, 3.2, 1.4, 1.6, 1.6, 1], rows: filas12, filasVaciasMin: 4,
-          notas: ['Se marca "Asesor" cuando la persona tiene ese nivel de capacitación o una función de asesoramiento fitosanitario.'],
+          notas: ['Se marca "Asesor" cuando la persona tiene asignada una función de asesoramiento fitosanitario.'],
           saltoPaginaAntes: true,
         },
         {
@@ -2929,12 +2928,16 @@ export default function Home() {
   // tenga otro cultivo distinto ahora.
   // El cultivo se compara SIEMPRE normalizado (sin acentos ni mayúsculas): un texto antiguo como
   // "Olivo" y el nombre oficial del catálogo "OLIVO" deben tratarse como el mismo cultivo.
-  const cultivosDisponiblesParaTratCrudo = tCampanaId
+  // Los cultivos dependen de la finca (paso 2) y de la campaña (paso 3)
+  const parcelasDeFincaTrat = misParcelas.filter(p => !tFincaSeleccionada || p.fincaId === tFincaSeleccionada)
+  const idsFincaTrat = new Set(parcelasDeFincaTrat.map(p => p.id))
+  const cultivosDisponiblesParaTratCrudo = (tCampanaId
     ? [
-        ...misParcelas.filter(p => p.campanaId === tCampanaId || !p.campanaId).map(p => p.cultivo),
-        ...historicoCultivos.filter(h => h.campanaId === tCampanaId).map(h => h.cultivo),
-      ].filter(Boolean)
-    : cultivosUnicos
+        ...parcelasDeFincaTrat.filter(p => p.campanaId === tCampanaId || !p.campanaId).map(p => p.cultivo),
+        ...historicoCultivos.filter(h => h.campanaId === tCampanaId && idsFincaTrat.has(h.parcelaId)).map(h => h.cultivo),
+      ]
+    : parcelasDeFincaTrat.map(p => p.cultivo)
+  ).filter(Boolean)
   const cultivosDisponiblesParaTrat = Array.from(
     new Map(cultivosDisponiblesParaTratCrudo.map(c => [normalizarTexto(c), c])).values()
   ).sort((a, b) => a.localeCompare(b))
@@ -2948,10 +2951,16 @@ export default function Home() {
     return historicoCultivos.some(h => h.parcelaId === p.id && normalizarTexto(h.cultivo) === objetivo && h.campanaId === tCampanaId)
   }
 
-  // Fincas disponibles para el cultivo seleccionado
-  const fincasParaCultivo = tCultivoSeleccionado
-    ? fincas.filter(f => misParcelas.some(p => parcelaCoincideCultivoTrat(p) && p.fincaId === f.id))
-    : fincas
+  // Al cambiar de campaña solo se desmarcan las parcelas que en ella no tienen el cultivo elegido
+  const cambiarCampanaTrat = (id: string) => {
+    setTCampanaId(id)
+    if (!tCultivoSeleccionado) return
+    const objetivo = normalizarTexto(tCultivoSeleccionado)
+    setTParcelas(prev => prev.filter(pid => {
+      const p = misParcelas.find(x => x.id === pid)
+      return !!p && (normalizarTexto(p.cultivo) === objetivo || historicoCultivos.some(h => h.parcelaId === pid && h.campanaId === id && normalizarTexto(h.cultivo) === objetivo))
+    }))
+  }
 
   // Parcelas filtradas por cultivo Y finca
   const parcelasFiltradas = misParcelas.filter(p => {
@@ -2972,13 +2981,11 @@ export default function Home() {
   const esAplicador = (p: Personal) => p.funciones.some(f => FUNCIONES_APLICADOR.includes(f))
   const esRecomendador = (p: Personal) => p.funciones.some(f => FUNCIONES_RECOMENDADOR.includes(f))
 
-  // Finca activa para filtrar el personal seleccionable en el formulario de tratamiento:
-  // - Si el tratamiento viene desde una parcela concreta, se usa la finca de esa parcela.
-  // - Si viene del asistente (cultivo → finca → parcelas), se usa la finca elegida en el paso 2
-  //   (o la única finca existente, si solo hay una, aunque el paso no se muestre).
-  const fincaActivaParaPersonalTrat = tratParcelaCtx
-    ? (misParcelas.find(pc => pc.id === tratParcelaCtx)?.fincaId || '')
-    : (tFincaSeleccionada || (fincas.length === 1 ? fincas[0].id : ''))
+  // Finca activa para filtrar personal y maquinaria: la elegida en el paso 2 (o la única que haya,
+  // o la de las parcelas marcadas si se dejó "Todas las fincas").
+  const fincaActivaParaPersonalTrat = tFincaSeleccionada
+    || (fincas.length === 1 ? fincas[0].id : '')
+    || (misParcelas.find(p => p.id === tParcelas[0])?.fincaId || '')
 
   // El personal externo (sin finca asignada) siempre está disponible; el personal con una
   // finca asignada solo puede seleccionarse en tratamientos de esa misma finca.
@@ -2988,19 +2995,7 @@ export default function Home() {
   // si su finca coincide con la finca activa del tratamiento.
   const equipoDisponibleEnFinca = (e: Equipo) => e.titularidad !== 'Propia' || !fincaActivaParaPersonalTrat || !e.fincaId || e.fincaId === fincaActivaParaPersonalTrat
 
-  // Cultivo activo del tratamiento en curso (mismo criterio que la finca activa): si viene de
-  // una parcela concreta, su cultivo actual — salvo que la campaña elegida no coincida con la
-  // campaña actual de la parcela, en cuyo caso se busca el cultivo histórico de esa campaña.
-  // Si viene del asistente, el elegido en el paso 1.
-  const cultivoActivoParaTrat = tratParcelaCtx
-    ? (() => {
-        const p = misParcelas.find(pc => pc.id === tratParcelaCtx)
-        if (!p) return ''
-        if (!tCampanaId || p.campanaId === tCampanaId) return p.cultivo
-        const hist = historicoCultivos.find(h => h.parcelaId === p.id && h.campanaId === tCampanaId)
-        return hist ? hist.cultivo : p.cultivo
-      })()
-    : tCultivoSeleccionado
+  const cultivoActivoParaTrat = tCultivoSeleccionado
 
   // Tratamiento de referencia: el PRIMERO registrado para este mismo producto, este mismo
   // cultivo Y esta misma campaña. La dosis máxima, el nº máximo de aplicaciones, el % máximo
@@ -3042,8 +3037,8 @@ export default function Home() {
   // ya haya introducido a mano). El usuario puede modificarlos igualmente después.
   useEffect(() => {
     if (!formTrat || !refProductoCultivo) return
-    if (!tDosisMaxima.trim()) { setTDosisMaxima(refProductoCultivo.dosisMaxima); setTUnidadDosisMaxima(refProductoCultivo.unidadDosisMaxima || refProductoCultivo.unidadDosis) }
-    if (!tAplicMaxima.trim()) setTAplicMaxima(refProductoCultivo.aplicMaxima)
+    if (!tNumRegistro.trim() && !tDosisMaxima.trim()) { setTDosisMaxima(refProductoCultivo.dosisMaxima); setTUnidadDosisMaxima(refProductoCultivo.unidadDosisMaxima || refProductoCultivo.unidadDosis) }
+    if (!tNumRegistro.trim() && !tAplicMaxima.trim()) setTAplicMaxima(refProductoCultivo.aplicMaxima)
     if (!tPorcentajeMaximo.trim() && refProductoCultivo.porcentajeMaximo) setTPorcentajeMaximo(refProductoCultivo.porcentajeMaximo)
     if ((!tDensidad.trim() || tDensidad === '1') && refProductoCultivo.densidad && refProductoCultivo.densidad !== '1') setTDensidad(refProductoCultivo.densidad)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3059,16 +3054,9 @@ export default function Home() {
   // Categorías de problemática que corresponden al tipo de tratamiento elegido (ver CATEGORIAS_POR_TIPO)
   const categoriasVisiblesTrat = CATEGORIAS_POR_TIPO[tTipo] || []
 
-  const pasoFincaVisible = fincas.length > 1
-  const pasoPersonalVisible = tratExigeSiex || personal.some(p => p.activo && (esRecomendador(p) || esAplicador(p)))
-  const pasoEquipoVisible = tratExigeSiex || equipos.length > 0
-  const pasoNumCultivo = 1
-  const pasoNumFinca = pasoFincaVisible ? 2 : null
-  const pasoNumPersonal = pasoPersonalVisible ? (1 + (pasoFincaVisible ? 1 : 0) + 1) : null
-  const pasoNumEquipo = pasoEquipoVisible ? (1 + (pasoFincaVisible ? 1 : 0) + (pasoPersonalVisible ? 1 : 0) + 1) : null
-  const pasoNumParcelas = 1 + (pasoFincaVisible ? 1 : 0) + (pasoPersonalVisible ? 1 : 0) + (pasoEquipoVisible ? 1 : 0) + 1
-
   const estiloLabelTrat: React.CSSProperties = { display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }
+  const estiloPasoTrat: React.CSSProperties = { fontSize: 11, fontFamily: 'var(--mono)', fontWeight: 700, color: 'var(--green)', textTransform: 'uppercase', letterSpacing: '0.08em', borderTop: '1px solid var(--border)', paddingTop: 12, marginBottom: -6 }
+  const estiloSubpasoTrat: React.CSSProperties = { fontSize: 10, fontFamily: 'var(--mono)', fontWeight: 700, color: 'var(--text)', marginBottom: -8 }
   const estiloSelectTrat: React.CSSProperties = { width: '100%', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 6, padding: '9px 12px', color: 'var(--text)', fontSize: 13, fontFamily: 'var(--sans)', outline: 'none' }
   const cajaAvisoSiex = (texto: string) => (
     <div style={{ padding: '8px 10px', borderRadius: 6, background: 'rgba(110, 36, 23,0.08)', border: '1px solid rgba(110, 36, 23,0.3)', fontSize: 10, fontFamily: 'var(--mono)', color: '#6E2417', lineHeight: 1.5 }}>{texto}</div>
@@ -3305,7 +3293,7 @@ export default function Home() {
       if (plazo.aplica && !plazo.editable) { alert(mensajeBloqueoSiex(plazo)); return }
     }
     setTratEditar(trat || null)
-    setTratParcelaCtx(parcelaId || null)
+    const parcelaOrigen = !trat && parcelaId ? misParcelas.find(p => p.id === parcelaId) : undefined
     setTRealizada(true)
     // Si viene desde ficha de personal, pre-rellenar recomendado/aplicado
     if (personalId) {
@@ -3316,7 +3304,7 @@ export default function Home() {
       }
     }
     setTTipo(trat?.tipo || '')
-    setTCampanaId(trat?.campanaId || '')
+    setTCampanaId(trat?.campanaId || parcelaOrigen?.campanaId || '')
     setTProducto(trat?.producto || '')
     setTMateriaActiva(trat?.materiaActiva || '')
     setTNumRegistro(trat?.numRegistro || '')
@@ -3338,8 +3326,8 @@ export default function Home() {
     // concreta en "Mis Parcelas"), los derivamos de la primera parcela asociada, para que al
     // editar aparezcan ya preseleccionados el cultivo, la finca y la parcela (siguen siendo editables).
     const parcelaRefEditar = trat?.parcelaIds?.length ? misParcelas.find(p => p.id === trat.parcelaIds[0]) : null
-    setTCultivoSeleccionado(trat?.cultivoTrat || parcelaRefEditar?.cultivo || '')
-    setTFincaSeleccionada(trat?.fincaId || parcelaRefEditar?.fincaId || '')
+    setTCultivoSeleccionado(trat?.cultivoTrat || parcelaRefEditar?.cultivo || parcelaOrigen?.cultivo || '')
+    setTFincaSeleccionada(trat?.fincaId || parcelaRefEditar?.fincaId || parcelaOrigen?.fincaId || '')
     setFitoBusqueda('')
     setFitoResultados([])
     setFitoSeleccionado(null)
@@ -3672,7 +3660,7 @@ export default function Home() {
       mrlResultado: mrlResultado || undefined,
       recomendadoPor: tRecomendadoPor || undefined,
       aplicadoPor: tAplicadoPor || undefined,
-      fincaId: tFincaSeleccionada || (tratParcelaCtx ? misParcelas.find(p => p.id === tratParcelaCtx)?.fincaId : undefined) || undefined,
+      fincaId: tFincaSeleccionada || misParcelas.find(p => p.id === tParcelas[0])?.fincaId || undefined,
       cultivoTrat: cultivoActivoParaTrat || undefined,
       campanaId: tCampanaId,
     }
@@ -8426,6 +8414,7 @@ export default function Home() {
                       { label: 'Nro ROPO', val: pRopo, set: setPRopo, ph: 'Numero registro oficial', max: SIEX_MAX_ROPO,
                         nota: !pRopo.trim() && pFunciones.some(f => FUNCIONES_APLICADOR.includes(f) || FUNCIONES_RECOMENDADOR.includes(f))
                           ? 'Sin ROPO propio esta persona no podrá figurar como aplicador ni como asesor en tratamientos que se envían a SIEX.' : undefined },
+                      { label: 'Nivel de capacitación', val: pNivelCapacitacion, set: setPNivelCapacitacion, ph: 'Nivel cualificado (caducidad)' },
                     ] as { label: string; val: string; set: (v: string) => void; ph: string; max?: number; nota?: string }[]).map(f => (
                       <div key={f.label}>
                         <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>{f.label}</label>
@@ -8433,15 +8422,6 @@ export default function Home() {
                         {f.nota && <div style={{ fontSize: 9, color: '#8A4B12', fontFamily: 'var(--mono)', marginTop: 3, lineHeight: 1.4 }}>{f.nota}</div>}
                       </div>
                     ))}
-                    <div>
-                      <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>Nivel de capacitación</label>
-                      <select value={pNivelCapacitacion} onChange={e => setPNivelCapacitacion(e.target.value)} style={{ width: '100%', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 6, padding: '9px 12px', color: 'var(--text)', fontSize: 13, fontFamily: 'var(--sans)', outline: 'none' }}>
-                        <option value="">Sin indicar</option>
-                        {NIVELES_CAPACITACION.map(n => <option key={n} value={n}>{n}</option>)}
-                        {/* Texto libre guardado antes de la lista: se conserva hasta que se elija otro */}
-                        {pNivelCapacitacion && !(NIVELES_CAPACITACION as readonly string[]).includes(pNivelCapacitacion) && <option value={pNivelCapacitacion}>{pNivelCapacitacion} (valor anterior)</option>}
-                      </select>
-                    </div>
                     {/* Funciones - seleccion multiple */}
                     <div>
                       <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>Funciones * (puede seleccionar varias)</label>
@@ -9518,6 +9498,23 @@ export default function Home() {
                       explotacion: de as unknown as Record<string, string>,
                       nombreExplotacion: de.nombreRazonSocial || fincasSel.map(f => f.nombre).join(', '),
                       fincaIds: cuadernoFincaIds,
+                      puntosAgua: (parcelaId: string) => {
+                        const geojson = misParcelas.find(p => p.id === parcelaId)?.geojson
+                        const puntos = ubicaciones.filter(u => u.parcelaIds.includes(parcelaId))
+                        if (puntos.length === 0) return null
+                        const datos = puntos.map(u => {
+                          const incluido = !!geojson && puntoEnPoligono(u.lat, u.lng, geojson)
+                          const distancia = incluido || !geojson ? NaN : distanciaAPoligonoM(u.lat, u.lng, geojson)
+                          const utm = latLngToUTM(u.lat, u.lng)
+                          return { incluido, distancia, nombre: u.nombre, utm: `Huso ${utm.zona}${utm.banda}  X: ${formatSupEs(utm.x, 0)}  Y: ${formatSupEs(utm.y, 0)}` }
+                        })
+                        return {
+                          incluido: datos.some(d => d.incluido) ? 'SI' : 'NO',
+                          distancia: datos.filter(d => isFinite(d.distancia)).map(d => formatSupEs(d.distancia, 0)).join(' / '),
+                          utm: datos.map(d => d.utm).join(' / '),
+                          nombre: datos.map(d => d.nombre).join(' / '),
+                        }
+                      },
                       dosisPorHectarea: (t: any) => {
                         const r = dosisACanonico(Number(t.dosis || '0'), t.unidadDosis as UnidadDosis, { litrosCaldoHa: t.litrosCaldoHa ? Number(t.litrosCaldoHa) : undefined })
                         return r.ok ? { valor: r.valor, unidad: r.fase === 'masa' ? 'Kg/ha' : 'L/ha' } : null
@@ -9683,11 +9680,11 @@ export default function Home() {
                 <input type="checkbox" id="chk-realizada" checked={tRealizada} onChange={e => setTRealizada(e.target.checked)}
                   style={{ width: 16, height: 16, accentColor: 'var(--green)', cursor: 'pointer' }} />
                 <label htmlFor="chk-realizada" style={{ fontSize: 12, fontFamily: 'var(--mono)', color: tRealizada ? 'var(--green)' : 'var(--muted)', textShadow: tRealizada ? 'var(--green-outline)' : 'none', cursor: 'pointer' }}>
-                  {tRealizada ? '✓ Realizada' : '☐ No realizada (se guarda como tarea pendiente)'}
+                  {tRealizada ? '0. ✓ Realizada' : '0. ☐ No realizada (se guarda como tarea pendiente)'}
                 </label>
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>Tipo de tratamiento <span style={{ color: '#6E2417' }}>*</span></label>
+                <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>1. Tipo de tratamiento <span style={{ color: '#6E2417' }}>*</span></label>
                 <select value={tTipo} onChange={e => {
                   const nuevoTipo = e.target.value
                   setTTipo(nuevoTipo)
@@ -9703,19 +9700,74 @@ export default function Home() {
                   {TIPOS_TRATAMIENTO.map(t => <option key={t} value={t}>{t}</option>)}
                 </select>
               </div>
+              <div style={estiloPasoTrat}>2. Finca</div>
               <div>
-                <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>Campaña <span style={{ color: '#6E2417' }}>*</span></label>
+                <select value={tFincaSeleccionada} onChange={e => { setTFincaSeleccionada(e.target.value); setTCultivoSeleccionado(''); setTParcelas([]); setTRecomendadoPor(''); setTAplicadoPor(''); setTEquipoIds([]) }} style={{ ...estiloSelectTrat }}>
+                  <option value="">{fincas.length === 0 ? 'Sin fincas creadas' : 'Todas las fincas'}</option>
+                  {fincas.map(f => <option key={f.id} value={f.id}>{f.nombre}</option>)}
+                </select>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>3. Campaña <span style={{ color: '#6E2417' }}>*</span></label>
                 {campanas.length === 0 ? (
                   <div style={{ fontSize: 11, color: '#6E2417', fontFamily: 'var(--mono)', padding: '6px 0' }}>
                     No hay campañas creadas. Crea una desde "Mis Parcelas" antes de registrar el tratamiento.
                   </div>
                 ) : (
-                  <select value={tCampanaId} onChange={e => setTCampanaId(e.target.value)} style={{ width: '100%', background: 'var(--surface2)', border: `1px solid ${!tCampanaId && tError ? '#6E2417' : 'var(--border)'}`, borderRadius: 6, padding: '9px 12px', color: 'var(--text)', fontSize: 13, fontFamily: 'var(--sans)', outline: 'none' }}>
+                  <select value={tCampanaId} onChange={e => cambiarCampanaTrat(e.target.value)} style={{ width: '100%', background: 'var(--surface2)', border: `1px solid ${!tCampanaId && tError ? '#6E2417' : 'var(--border)'}`, borderRadius: 6, padding: '9px 12px', color: 'var(--text)', fontSize: 13, fontFamily: 'var(--sans)', outline: 'none' }}>
                     <option value="" disabled>Selecciona campaña...</option>
                     {campanas.map(c => <option key={c.id} value={c.id}>{c.nombre}{campanaFinalizada(c) ? ' (finalizada)' : ''}</option>)}
                   </select>
                 )}
               </div>
+              <div style={estiloPasoTrat}>3 bis. Cultivo</div>
+              <div>
+                <select value={tCultivoSeleccionado} onChange={e => { setTCultivoSeleccionado(e.target.value); setTParcelas([]) }} style={{ ...estiloSelectTrat }}>
+                  <option value="">Selecciona cultivo...</option>
+                  {cultivosDisponiblesParaTrat.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+              {tCultivoSeleccionado && (
+                    <div>
+                      <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                        4. Parcelas <span style={{ color: '#6E2417' }}>*</span>
+                        {parcelasFiltradas.length > 0 && <button onClick={() => setTParcelas(parcelasFiltradas.map(p => p.id))} style={{ marginLeft: 8, fontSize: 9, color: 'var(--text)', background: 'transparent', border: 'none', cursor: 'pointer', textDecoration: 'underline' }}>Seleccionar todas</button>}
+                      </label>
+                      {parcelasFiltradas.length === 0 ? (
+                        <div style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', padding: '8px 10px', background: 'var(--surface2)', borderRadius: 6 }}>
+                          No hay parcelas con este cultivo{tFincaSeleccionada ? ' en esta finca' : ''}.
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 160, overflowY: 'auto' }}>
+                          {parcelasFiltradas.map(p => {
+                            const finca = fincas.find(f => f.id === p.fincaId)
+                            return (
+                              <label key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', padding: '6px 8px', borderRadius: 5, background: tParcelas.includes(p.id) ? 'var(--green-dim)' : 'var(--surface2)', border: `1px solid ${tParcelas.includes(p.id) ? 'rgba(31, 74, 40,0.3)' : 'var(--border)'}`, transition: 'all 0.15s' }}>
+                                <input type="checkbox" checked={tParcelas.includes(p.id)} onChange={e => setTParcelas(prev => e.target.checked ? [...prev, p.id] : prev.filter(id => id !== p.id))} style={{ accentColor: 'var(--green)' }}/>
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                  <div style={{ fontSize: 12, color: 'var(--text)' }}>{p.nombre || p.cultivo}</div>
+                                  {(() => { const v = cultivoVariedadEnCampana(p, tCampanaId).variedad; return <div style={{ fontSize: 9, color: v ? 'var(--muted)' : '#8A4B12', fontFamily: 'var(--mono)' }}>{finca ? `${finca.nombre} · ` : ''}{v ? `Variedad: ${v}` : 'Sin variedad'}</div> })()}
+                                </div>
+                                <span style={{ fontSize: 10, color: 'var(--muted)', fontFamily: 'var(--mono)', flexShrink: 0 }}>{p.supHa.toFixed(2)} ha</span>
+                              </label>
+                            )
+                          })}
+                        </div>
+                      )}
+                      {tratExigeSiex && (() => {
+                        const vars = Array.from(new Set(tParcelas.map(id => misParcelas.find(p => p.id === id)).filter(Boolean).map(p => (cultivoVariedadEnCampana(p as ParcelaGuardada, tCampanaId).variedad || '').trim()).filter(Boolean).map(v => v.toLowerCase())))
+                        return vars.length > 1 ? <div style={{ marginTop: 8, padding: '6px 10px', borderRadius: 5, background: 'rgba(138, 75, 18,0.08)', border: '1px solid rgba(138, 75, 18,0.3)', fontSize: 10, fontFamily: 'var(--mono)', color: '#8A4B12', lineHeight: 1.5 }}>Has seleccionado parcelas de variedades distintas. SIEX exige una sola variedad por tratamiento: registra un tratamiento por variedad.</div> : null
+                      })()}
+                      {tParcelas.length > 0 && (
+                        <div style={{ marginTop: 8, padding: '6px 10px', borderRadius: 5, background: 'var(--surface2)', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--green)', textShadow: 'var(--green-outline)' }}>
+                          {tParcelas.length} parcela{tParcelas.length > 1 ? 's' : ''} · {misParcelas.filter(p => tParcelas.includes(p.id)).reduce((a, p) => a + p.supHa, 0).toFixed(4)} ha total
+                        </div>
+                      )}
+                    </div>
+                  )}
+              {!tCultivoSeleccionado && <div style={{ fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)' }}>4. Parcelas: elige antes el cultivo.</div>}
+              <div style={estiloPasoTrat}>5. Producto fitosanitario</div>
+              <div style={estiloSubpasoTrat}>5.1 Selección del producto</div>
               {/* Buscador fitosanitarios MAPA */}
               <div style={{ position: 'relative' }}>
                 <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
@@ -9884,6 +9936,7 @@ export default function Home() {
                   )}
                 </div>
               )}
+              <div style={estiloSubpasoTrat}>5.2 Dosis y demás datos</div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8 }}>
                 <div>
                   <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>Dosis <span style={{ color: '#6E2417' }}>*</span></label>
@@ -9928,8 +9981,11 @@ export default function Home() {
                   )}
                 </div>
               )}
+              <div style={estiloSubpasoTrat}>5.3 Dosis máxima, nº de aplicaciones y porcentaje</div>
               {/* Dosis máxima y aplicaciones máximas (opcionales, para estadísticas) */}
               <div style={{ padding: '10px 12px', borderRadius: 7, background: 'var(--surface2)', border: '1px solid var(--border)', overflow: 'hidden', boxSizing: 'border-box' }}>
+                {(() => {
+                  const camposManuales = (
                 <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: isMobile ? 12 : 8 }}>
                   <div style={{ minWidth: 0 }}>
                     <label style={{ display: 'block', minHeight: isMobile ? undefined : 26, fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, lineHeight: '13px' }}>Dosis máx. permitida</label>
@@ -9959,6 +10015,21 @@ export default function Home() {
                     <input type="number" min="0" step="1" value={tAplicMaxima} onChange={e => setTAplicMaxima(e.target.value)} placeholder="Ej: 4" style={{ width: '100%', boxSizing: 'border-box', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 6, padding: '8px 10px', color: 'var(--text)', fontSize: 12, fontFamily: 'var(--sans)', outline: 'none' }}/>
                   </div>
                 </div>
+                  )
+                  // Con producto del registro, los máximos salen de su ficha técnica
+                  if (!tNumRegistro.trim()) return camposManuales
+                  return (
+                    <FichaDosisMaxima
+                      key={`${tNumRegistro}|${cultivoActivoParaTrat}`}
+                      registro={tNumRegistro} cultivo={cultivoActivoParaTrat}
+                      conservar={!!tratEditar && tNumRegistro.trim() === tNumRegistroInicial && cultivoActivoParaTrat === (tratEditar.cultivoTrat || cultivoActivoParaTrat)}
+                      dosis={tDosisMaxima} unidad={tUnidadDosisMaxima} aplicaciones={tAplicMaxima}
+                      onDosis={(v, u) => { setTDosisMaxima(v); if (u) setTUnidadDosisMaxima(u as UnidadDosis) }}
+                      onAplicaciones={setTAplicMaxima}
+                      manual={camposManuales}
+                    />
+                  )
+                })()}
                 <div style={{ marginTop: isMobile ? 12 : 8 }}>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                     <div>
@@ -9989,6 +10060,7 @@ export default function Home() {
                   </div>
                 )}
               </div>
+              <div style={estiloSubpasoTrat}>5.4 Fechas y hora</div>
               <div style={{ display: 'grid', gridTemplateColumns: tRealizada ? '1fr 1fr 110px' : '1fr', gap: 10 }}>
                 <div>
                   <label style={estiloLabelTrat}>{tRealizada ? 'Fecha de inicio' : 'Fecha prevista'} <span style={{ color: '#6E2417' }}>*</span></label>
@@ -10008,15 +10080,12 @@ export default function Home() {
                   </>
                 )}
               </div>
-              {/* Recomendado por / Aplicado por (filtrados por finca). Cuando el tratamiento
-                  viene desde una parcela concreta ya sabemos la finca, así que se muestran aquí.
-                  Si viene del asistente, se muestran más abajo, tras elegir la finca (paso 2). */}
-              {tratParcelaCtx && renderSelectoresPersonal()}
-              {tratParcelaCtx && renderSelectorMaquinaria()}
-              {/* Categorías del catálogo SIEX según el tipo de tratamiento elegido: solo se muestra la que
-                  corresponde (Herbicida → malas hierbas, Fungicida → enfermedades, Insecticida → plagas,
-                  Regulador → reguladores); con "Otro" se muestran las cuatro. Cada bloque ocupa el ancho
-                  completo del popup, igual que Observaciones — no van en la rejilla de 2 columnas. */}
+              <div style={estiloSubpasoTrat}>5.5 Estado fenológico y problemática</div>
+              <div>
+                <label style={estiloLabelTrat}>Estado fenológico <span style={{ color: 'var(--muted)', textTransform: 'none' }}>(opcional)</span></label>
+                <CatalogoAutocomplete catalogo={CAT.ESTADO_FENOLOGICO} valor={tEstadoFenologico} onChange={it => setTEstadoFenologico(it?.codigo || '')}
+                  placeholder="Opcional: floración, cuajado…" ariaLabel="Estado fenológico" />
+              </div>
               {categoriasVisiblesTrat.length > 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   {([
@@ -10033,16 +10102,13 @@ export default function Home() {
                   ))}
                 </div>
               )}
-              <div>
-                <label style={estiloLabelTrat}>Estado fenológico <span style={{ color: 'var(--muted)', textTransform: 'none' }}>(opcional)</span></label>
-                <CatalogoAutocomplete catalogo={CAT.ESTADO_FENOLOGICO} valor={tEstadoFenologico} onChange={it => setTEstadoFenologico(it?.codigo || '')}
-                  placeholder="Opcional: floración, cuajado…" ariaLabel="Estado fenológico" />
-              </div>
+              <div style={estiloSubpasoTrat}>5.6 Justificación</div>
               <div>
                 <label style={estiloLabelTrat}>Justificación de la actuación{tratExigeSiex && <span style={{ color: '#6E2417' }}> * (al menos una)</span>}</label>
                 <CatalogoMultiAutocomplete catalogo={CAT.JUSTIFICACION} valores={tJustificaciones}
                   onChange={its => setTJustificaciones(its.map(i => i.codigo))} placeholder="Escribe para buscar…" ariaLabel="Justificación de la actuación" />
               </div>
+              <div style={estiloSubpasoTrat}>5.7 Eficacia</div>
               <div>
                 <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>Eficacia{tratExigeSiex && <span style={{ color: '#6E2417' }}> *</span>}</label>
                 <select value={tEficacia} onChange={e => setTEficacia(e.target.value as any)} style={{ width: '100%', background: 'var(--surface2)', border: `1px solid ${tratExigeSiex && !tEficacia && tError ? '#6E2417' : 'var(--border)'}`, borderRadius: 6, padding: '9px 12px', color: 'var(--text)', fontSize: 13, fontFamily: 'var(--sans)', outline: 'none' }}>
@@ -10052,10 +10118,12 @@ export default function Home() {
                   <option value="Mala">Mala</option>
                 </select>
               </div>
+              <div style={estiloSubpasoTrat}>5.8 Observaciones</div>
               <div>
                 <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>Observaciones <span style={{ color: tObs.length >= SIEX_MAX_OBSERVACIONES ? '#6E2417' : 'var(--muted)', textTransform: 'none' }}>({tObs.length}/{SIEX_MAX_OBSERVACIONES})</span></label>
                 <textarea value={tObs} onChange={e => setTObs(e.target.value)} maxLength={SIEX_MAX_OBSERVACIONES} rows={2} placeholder="Notas adicionales..." style={{ width: '100%', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 6, padding: '9px 12px', color: 'var(--text)', fontSize: 13, fontFamily: 'var(--sans)', outline: 'none', resize: 'vertical' }}/>
               </div>
+              <div style={estiloSubpasoTrat}>5.9 Asesoramiento GIP</div>
               {/* Asesoramiento GIP — al final del cuestionario, ya que solo aplica a cultivos y
                   superficies objeto de asesoramiento (cuaderno de campo, sección 3.1 bis). Al venir
                   de un tratamiento fitosanitario, esto rellena el bloque "Alternativas químicas de
@@ -10063,7 +10131,7 @@ export default function Home() {
               <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--surface2)', border: '1px solid var(--border)' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
                   <input type="checkbox" checked={tConAsesor} onChange={e => setTConAsesor(e.target.checked)} style={{ accentColor: 'var(--green)' }}/>
-                  <span style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--text)' }}>Cultivo/superficie con asesoramiento GIP (rellena el punto 3.1 bis del Cuaderno de Campo). El asesor del tratamiento se indica arriba, en «Asesor»</span>
+                  <span style={{ fontSize: 11, fontFamily: 'var(--mono)', color: 'var(--text)' }}>Cultivo/superficie con asesoramiento GIP (rellena el punto 3.1 bis del Cuaderno de Campo). El asesor del tratamiento se indica abajo, en «Asesor»</span>
                 </label>
                 {tConAsesor && (
                   <div style={{ marginTop: 10 }}>
@@ -10072,87 +10140,10 @@ export default function Home() {
                   </div>
                 )}
               </div>
-              {!tratParcelaCtx && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  {/* Paso 1: Cultivo */}
-                  <div>
-                    <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>{pasoNumCultivo}. Cultivo <span style={{ color: '#6E2417' }}>*</span></label>
-                    <select value={tCultivoSeleccionado} onChange={e => { setTCultivoSeleccionado(e.target.value); setTFincaSeleccionada(''); setTParcelas([]); setTRecomendadoPor(''); setTAplicadoPor(''); setTEquipoIds([]) }}
-                      style={{ width: '100%', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 6, padding: '9px 12px', color: 'var(--text)', fontSize: 13, fontFamily: 'var(--sans)', outline: 'none' }}>
-                      <option value="">Selecciona cultivo...</option>
-                      {cultivosDisponiblesParaTrat.map(c => <option key={c} value={c}>{c}</option>)}
-                    </select>
-                  </div>
-
-                  {/* Paso 2: Finca (solo si hay mas de 1 finca) */}
-                  {tCultivoSeleccionado && pasoFincaVisible && (
-                    <div>
-                      <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>{pasoNumFinca}. Finca <span style={{ color: '#6E2417' }}>*</span></label>
-                      <select value={tFincaSeleccionada} onChange={e => { setTFincaSeleccionada(e.target.value); setTParcelas([]); setTRecomendadoPor(''); setTAplicadoPor(''); setTEquipoIds([]) }}
-                        style={{ width: '100%', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 6, padding: '9px 12px', color: 'var(--text)', fontSize: 13, fontFamily: 'var(--sans)', outline: 'none' }}>
-                        <option value="">Todas las fincas</option>
-                        {fincasParaCultivo.map(f => <option key={f.id} value={f.id}>{f.nombre}</option>)}
-                      </select>
-                    </div>
-                  )}
-
-                  {/* Paso 3: Personal (recomendado/aplicado), filtrado por la finca elegida arriba */}
-                  {tCultivoSeleccionado && pasoPersonalVisible && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                      <div style={{ fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>{pasoNumPersonal}. Personal</div>
-                      {renderSelectoresPersonal()}
-                    </div>
-                  )}
-
-                  {/* Paso: Maquinaria, filtrada por la finca elegida arriba */}
-                  {tCultivoSeleccionado && pasoEquipoVisible && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                      <div style={{ fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>{pasoNumEquipo}. Maquinaria</div>
-                      {renderSelectorMaquinaria()}
-                    </div>
-                  )}
-
-                  {/* Paso 4: Parcelas filtradas */}
-                  {tCultivoSeleccionado && (
-                    <div>
-                      <label style={{ display: 'block', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-                        {pasoNumParcelas}. Parcelas <span style={{ color: '#6E2417' }}>*</span>
-                        {parcelasFiltradas.length > 0 && <button onClick={() => setTParcelas(parcelasFiltradas.map(p => p.id))} style={{ marginLeft: 8, fontSize: 9, color: 'var(--text)', background: 'transparent', border: 'none', cursor: 'pointer', textDecoration: 'underline' }}>Seleccionar todas</button>}
-                      </label>
-                      {parcelasFiltradas.length === 0 ? (
-                        <div style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', padding: '8px 10px', background: 'var(--surface2)', borderRadius: 6 }}>
-                          No hay parcelas con este cultivo{tFincaSeleccionada ? ' en esta finca' : ''}.
-                        </div>
-                      ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 160, overflowY: 'auto' }}>
-                          {parcelasFiltradas.map(p => {
-                            const finca = fincas.find(f => f.id === p.fincaId)
-                            return (
-                              <label key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', padding: '6px 8px', borderRadius: 5, background: tParcelas.includes(p.id) ? 'var(--green-dim)' : 'var(--surface2)', border: `1px solid ${tParcelas.includes(p.id) ? 'rgba(31, 74, 40,0.3)' : 'var(--border)'}`, transition: 'all 0.15s' }}>
-                                <input type="checkbox" checked={tParcelas.includes(p.id)} onChange={e => setTParcelas(prev => e.target.checked ? [...prev, p.id] : prev.filter(id => id !== p.id))} style={{ accentColor: 'var(--green)' }}/>
-                                <div style={{ flex: 1, minWidth: 0 }}>
-                                  <div style={{ fontSize: 12, color: 'var(--text)' }}>{p.nombre || p.cultivo}</div>
-                                  {(() => { const v = cultivoVariedadEnCampana(p, tCampanaId).variedad; return <div style={{ fontSize: 9, color: v ? 'var(--muted)' : '#8A4B12', fontFamily: 'var(--mono)' }}>{finca ? `${finca.nombre} · ` : ''}{v ? `Variedad: ${v}` : 'Sin variedad'}</div> })()}
-                                </div>
-                                <span style={{ fontSize: 10, color: 'var(--muted)', fontFamily: 'var(--mono)', flexShrink: 0 }}>{p.supHa.toFixed(2)} ha</span>
-                              </label>
-                            )
-                          })}
-                        </div>
-                      )}
-                      {tratExigeSiex && (() => {
-                        const vars = Array.from(new Set(tParcelas.map(id => misParcelas.find(p => p.id === id)).filter(Boolean).map(p => (cultivoVariedadEnCampana(p as ParcelaGuardada, tCampanaId).variedad || '').trim()).filter(Boolean).map(v => v.toLowerCase())))
-                        return vars.length > 1 ? <div style={{ marginTop: 8, padding: '6px 10px', borderRadius: 5, background: 'rgba(138, 75, 18,0.08)', border: '1px solid rgba(138, 75, 18,0.3)', fontSize: 10, fontFamily: 'var(--mono)', color: '#8A4B12', lineHeight: 1.5 }}>Has seleccionado parcelas de variedades distintas. SIEX exige una sola variedad por tratamiento: registra un tratamiento por variedad.</div> : null
-                      })()}
-                      {tParcelas.length > 0 && (
-                        <div style={{ marginTop: 8, padding: '6px 10px', borderRadius: 5, background: 'var(--surface2)', fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--green)', textShadow: 'var(--green-outline)' }}>
-                          {tParcelas.length} parcela{tParcelas.length > 1 ? 's' : ''} · {misParcelas.filter(p => tParcelas.includes(p.id)).reduce((a, p) => a + p.supHa, 0).toFixed(4)} ha total
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
+              <div style={estiloPasoTrat}>6. Asesor y aplicador</div>
+              {renderSelectoresPersonal()}
+              <div style={estiloPasoTrat}>7. Maquinaria</div>
+              {renderSelectorMaquinaria()}
               {tError && <div style={{ padding: '8px 12px', borderRadius: 6, background: 'rgba(110, 36, 23,0.08)', border: '1px solid rgba(110, 36, 23,0.2)', color: '#6E2417', fontSize: 12, fontFamily: 'var(--mono)' }}>⚠ {tError}</div>}
             </div>
             <div style={{ padding: '14px 20px', borderTop: '1px solid var(--border)', display: 'flex', gap: 10 }}>
