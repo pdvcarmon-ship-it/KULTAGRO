@@ -3309,6 +3309,13 @@ export default function Home() {
     setTObs(trat?.observaciones || '')
     setTProblema(trat?.problemaFitosanitario || '')
     setTEficacia(trat?.eficacia || '')
+    // Faltaba cargarlos: al editar se perdían (y en uno nuevo quedaban los del anterior)
+    setTJustificaciones(trat?.justificaciones || [])
+    setTEstadoFenologico(trat?.estadoFenologicoCodigo || '')
+    setTProblemaMalasHierbas(trat?.problematica?.malasHierbas || [])
+    setTProblemaEnfermedades(trat?.problematica?.enfermedades || [])
+    setTProblemaPlagas(trat?.problematica?.plagas || [])
+    setTProblemaReguladores(trat?.problematica?.reguladores || [])
     setTConAsesor(trat?.conAsesor || false)
     setTJustificacionActuacion(trat?.justificacionActuacion || '')
     setTParcelas(trat?.parcelaIds || (parcelaId ? [parcelaId] : []))
@@ -3698,9 +3705,9 @@ export default function Home() {
     const lista = yaExiste
       ? tratamientos.map(t => t.id === nuevo.id ? nuevo : t)
       : [nuevo, ...tratamientos]
-    saveTratamientos(lista)
     const errorDB = await upsertTratamientoDB(nuevo)
     if (errorDB) { setTError(errorDB); return }
+    saveTratamientos(lista)
 
     // Todo tratamiento realizado queda reflejado en TAREAS como tarea realizada: se completa la
     // que ya tuviera o se crea una nueva. Las horas se guardan en el tratamiento vinculado.
@@ -4023,14 +4030,18 @@ export default function Home() {
       if (plazo.aplica && !plazo.editable) { alert(mensajeBloqueoSiex(plazo)); return }
     }
     if (!confirm('Eliminar este tratamiento?')) return
-    saveTratamientos(tratamientos.filter(t => t.id !== id))
-    // Su tarea realizada desaparece con él, para no dejarla sin tratamiento
-    const idsTarea = tareas.filter(x => x.tratamientoId === id).map(x => x.id)
-    setTareas(prev => prev.filter(x => !idsTarea.includes(x.id)))
     try {
-      await supabase.from('tratamientos').delete().eq('id', id)
+      const { data, error } = await supabase.from('tratamientos').delete().eq('id', id).select('id')
+      if (error || !data?.length) {
+        alert(`No se ha podido eliminar: ${error?.message || 'la base de datos no ha borrado el tratamiento (revisa permisos).'}`)
+        return
+      }
+      saveTratamientos(tratamientos.filter(t => t.id !== id))
+      // Su tarea realizada desaparece con él, para no dejarla sin tratamiento
+      const idsTarea = tareas.filter(x => x.tratamientoId === id).map(x => x.id)
+      setTareas(prev => prev.filter(x => !idsTarea.includes(x.id)))
       if (idsTarea.length > 0) await supabase.from('tareas').delete().in('id', idsTarea)
-    } catch (e) { console.error(e) }
+    } catch (e) { console.error(e); alert('No se ha podido eliminar el tratamiento.') }
   }
 
   // Referencia SIGPAC de una parcela como texto, ya sea de un único recinto o de varios
