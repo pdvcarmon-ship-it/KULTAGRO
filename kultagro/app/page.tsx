@@ -1,6 +1,7 @@
 'use client'
 
 import FichaDosisMaxima from './components/FichaDosisMaxima'
+import { construirExcelPersonal, type Trabajo } from './lib/excelPersonal'
 import PanelExcelSiex from './components/PanelExcelSiex'
 import { nombreCompletoTitular } from './lib/titular'
 import dynamic from 'next/dynamic'
@@ -2318,73 +2319,40 @@ export default function Home() {
       .sort((a, b) => b.fecha.localeCompare(a.fecha))
 
   // - EXCEL de horario por trabajador -
-  // Genera un libro con una fila por día del año elegido y una columna por tipo de tarea
-  // (Tratamiento fitosanitario, Abonado, Poda, Laboreo, Siembra, Recolección, Riego,
-  // Mantenimiento, Otros), con las horas (decimal) dedicadas ese día a cada tipo, y una
-  // columna Total con la fórmula de suma — igual estructura que la plantilla de la empresa.
+  // Pestañas: PARCELAS, resumen mensual por tipo de tarea y una por cada mes trabajado.
   const descargarExcelPersonal = async (p: Personal, anio: number) => {
     const XLSX = await import('xlsx')
+    const trabajos: Trabajo[] = []
+    const anotar = (horas: { fecha: string; horaInicio: string; horaFin: string }[] | undefined, datos: Omit<Trabajo, 'fecha' | 'minutos'>) =>
+      (horas || []).forEach(d => { if (d.fecha) trabajos.push({ ...datos, fecha: d.fecha, minutos: minutosEntreHoras(d.horaInicio, d.horaFin) }) })
 
-    // Minutos por día y columna, para este trabajador
-    const porDia: Record<string, Record<string, number>> = {}
-    const sumar = (fecha: string, columna: string, mins: number) => {
-      if (!fecha || mins <= 0) return
-      if (!porDia[fecha]) porDia[fecha] = {}
-      porDia[fecha][columna] = (porDia[fecha][columna] || 0) + mins
-    }
-
-    // Tareas (todas menos "Tratamiento fitosanitario", que se cuenta vía el Tratamiento vinculado)
+    // Los tratamientos se cuentan por el Tratamiento vinculado, no por su tarea
     tareas.forEach(t => {
-      if (t.tipo === 'Tratamiento fitosanitario') return
-      const personalId = t.horasPersonalId || t.ejecutorId
-      if (personalId !== p.id) return
-      const columna = (TIPOS_TAREA as readonly string[]).includes(t.tipo) ? t.tipo : 'Otros'
-      ;(t.horasTrabajadas || []).forEach(d => sumar(d.fecha, columna, minutosEntreHoras(d.horaInicio, d.horaFin)))
+      if (t.tipo === 'Tratamiento fitosanitario' || (t.horasPersonalId || t.ejecutorId) !== p.id) return
+      anotar(t.horasTrabajadas, { tipo: t.tipo, detalleTipo: t.tipoOtro, parcelaIds: t.parcelaIds || [], observaciones: t.comentarios || '' })
     })
-
-    // Tratamientos fitosanitarios (creados desde una tarea o directamente desde MIS PARCELAS / TRATAMIENTOS)
     tratamientos.forEach(t => {
-      const personalId = t.horasPersonalId || t.aplicadoPor
-      if (personalId !== p.id) return
-      ;(t.horasTrabajadas || []).forEach(d => sumar(d.fecha, 'Tratamiento fitosanitario', minutosEntreHoras(d.horaInicio, d.horaFin)))
+      if ((t.horasPersonalId || t.aplicadoPor) !== p.id) return
+      anotar(t.horasTrabajadas, { tipo: 'Tratamiento fitosanitario', parcelaIds: t.parcelaIds || [], observaciones: t.observaciones || '' })
     })
 
-    const cols = TIPOS_TAREA as readonly string[]
-    const header = ['Día', ...cols, 'Total']
-    const filas: any[][] = [header]
-
-    const inicio = new Date(anio, 0, 1)
-    const fin = new Date(anio, 11, 31)
-    for (let d = new Date(inicio); d <= fin; d.setDate(d.getDate() + 1)) {
-      const fechaStr = d.toISOString().slice(0, 10)
-      const fila: any[] = [new Date(d)]
-      cols.forEach(c => {
-        const mins = porDia[fechaStr]?.[c] || 0
-        fila.push(mins > 0 ? Math.round((mins / 60) * 100) / 100 : null)
-      })
-      filas.push(fila)
-    }
-
-    const ws = XLSX.utils.aoa_to_sheet(filas)
-    // Fórmula de suma en la columna Total de cada fila (igual que la plantilla original)
-    const colTotalLetra = XLSX.utils.encode_col(1 + cols.length)
-    const colInicioLetra = XLSX.utils.encode_col(1)
-    const colFinLetra = XLSX.utils.encode_col(cols.length)
-    for (let fila = 2; fila <= filas.length; fila++) {
-      const ref = `${colTotalLetra}${fila}`
-      ws[ref] = { t: 'n', f: `SUM(${colInicioLetra}${fila}:${colFinLetra}${fila})` }
-    }
-    // Formato de fecha en la columna Día
-    for (let fila = 2; fila <= filas.length; fila++) {
-      const ref = `A${fila}`
-      if (ws[ref]) ws[ref].z = 'dd/mm/yyyy'
-    }
-    ws['!cols'] = [{ wch: 12 }, ...cols.map(() => ({ wch: 16 })), { wch: 10 }]
+    // Parcelas de la finca del trabajador y de las fincas donde haya trabajado ese año
+    const fincaIds = new Set<string>(p.fincaId ? [p.fincaId] : [])
+    trabajos.filter(t => t.fecha.startsWith(`${anio}-`)).forEach(t => t.parcelaIds.forEach(id => {
+      const f = misParcelas.find(x => x.id === id)?.fincaId
+      if (f) fincaIds.add(f)
+    }))
+    const parcelas = fincaIds.size ? misParcelas.filter(x => x.fincaId && fincaIds.has(x.fincaId)) : misParcelas
 
     const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, String(anio))
-    const nombreArchivo = `horario_${p.nombre.replace(/[^a-zA-Z0-9]+/g, '_')}_${anio}.xlsx`
-    XLSX.writeFile(wb, nombreArchivo)
+    construirExcelPersonal(anio, trabajos, parcelas, TIPOS_TAREA).forEach(h => {
+      const ws = XLSX.utils.aoa_to_sheet(h.filas)
+      Object.entries(h.formulas).forEach(([ref, f]) => { ws[ref] = { ...(ws[ref] || { t: 'n' }), f } })
+      h.fechas.forEach(ref => { if (ws[ref]) ws[ref].z = 'dd/mm/yyyy' })
+      ws['!cols'] = h.anchos.map(wch => ({ wch }))
+      XLSX.utils.book_append_sheet(wb, ws, h.nombre)
+    })
+    XLSX.writeFile(wb, `horario_${p.nombre.replace(/[^a-zA-Z0-9]+/g, '_')}_${anio}.xlsx`)
   }
 
   const formatFechaEs = (fecha?: string): string => {
