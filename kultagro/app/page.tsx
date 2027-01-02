@@ -489,7 +489,8 @@ function distanciaAPoligonoM(lat: number, lng: number, geojson: any): number {
       }
     }
   }
-  return min
+  // Solo se usa con puntos fuera de la parcela: nunca puede figurar 0, mínimo 1 m
+  return Math.max(1, min)
 }
 
 // Conversión de lat/lng (WGS84) a coordenadas UTM — fórmulas estándar de Snyder, precisión de metros
