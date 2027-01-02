@@ -3965,11 +3965,15 @@ export default function Home() {
         setTratamientos(prev => prev.map(x => x.id === idT ? { ...x, horasTrabajadas: diasValidos.length > 0 ? diasValidos : undefined, horasPersonalId: horasPopupPersonalId || undefined } : x))
         if (session) {
           try {
-            await supabase.from('tratamientos').update({
+            const { data, error } = await supabase.from('tratamientos').update({
               horas_trabajadas: diasValidos.length > 0 ? diasValidos : null,
               horas_personal_id: horasPopupPersonalId || null,
-            }).eq('id', idT)
-          } catch (e) { console.error(e) }
+            }).eq('id', idT).select('id')
+            if (error || !data?.length) {
+              setHorasPopupError(`No se han podido guardar las horas: ${error?.message || 'la base de datos no ha actualizado el tratamiento (revisa permisos).'}`)
+              return
+            }
+          } catch (e) { console.error(e); setHorasPopupError('No se han podido guardar las horas.'); return }
         }
       }
       setHorasPopupModo(null)
@@ -8862,6 +8866,18 @@ export default function Home() {
                         { titulo: 'UBICACIÓN', filas: [['Campaña', campana?.nombre || '—'], ['Finca', finca?.nombre || '—'], ['Parcela/s', parcelasStr]] },
                         { titulo: 'PERSONAL', filas: [['Quién crea', personaTareaStr(tareaSel, tareaSel.creadoPor)], ['Quién ejecuta', personaTareaStr(tareaSel, tareaSel.ejecutorId)]] },
                         { titulo: 'MAQUINARIA', filas: [['Maquinaria', equiposStr]] },
+                        { titulo: 'REGISTRO HORARIO', filas: (() => {
+                          // En fitosanitarios las horas van en el tratamiento vinculado
+                          const trat = tareaSel.tratamientoId ? tratamientos.find(x => x.id === tareaSel.tratamientoId) : undefined
+                          const dias = trat?.horasTrabajadas || tareaSel.horasTrabajadas || []
+                          if (dias.length === 0) return [['Horas', 'Sin registrar']] as string[][]
+                          const total = dias.reduce((a, d) => a + minutosEntreHoras(d.horaInicio, d.horaFin), 0) / 60
+                          return [
+                            ['Trabajador', personal.find(x => x.id === (trat?.horasPersonalId || tareaSel.horasPersonalId))?.nombre || '—'],
+                            ...dias.map(d => [d.fecha.split('-').reverse().join('/'), `${d.horaInicio} – ${d.horaFin}`]),
+                            ['Total horas', String(Math.round(total * 100) / 100).replace('.', ',')],
+                          ]
+                        })() },
                         { titulo: 'INFORMACIÓN ADICIONAL', filas: [['Comentarios', tareaSel.comentarios || '—']] },
                       ].map(bloque => (
                         <div key={bloque.titulo} style={{ marginBottom: 16 }}>
