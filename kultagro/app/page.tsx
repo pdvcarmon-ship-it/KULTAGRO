@@ -3634,13 +3634,17 @@ export default function Home() {
       campanaId: tCampanaId,
     }
 
+    // Tarea ligada a este tratamiento: la de origen o, al reeditarlo, la que ya tuviera
+    const idTareaLigada = tareaEnCreacionId
+      || (tratEditar ? tareas.find(x => x.tratamientoId === tratEditar.id || x.id === tratEditar.tareaId)?.id : undefined)
+
     if (!tRealizada) {
       // "No realizada": no se crea el tratamiento todavía — se guarda como borrador dentro de
       // la tarea (pendiente), para poder completarla más tarde sin volver a introducir datos.
       if (!session) return
-      const tareaPrevia = tareaEnCreacionId ? tareas.find(x => x.id === tareaEnCreacionId) : undefined
+      const tareaPrevia = idTareaLigada ? tareas.find(x => x.id === idTareaLigada) : undefined
       const nuevaTarea: Tarea = {
-        id: tareaEnCreacionId || String(Date.now()),
+        id: idTareaLigada || String(Date.now()),
         tipo: 'Tratamiento fitosanitario', estado: 'pendiente',
         campanaId: tCampanaId, fincaId: datosComunes.fincaId, parcelaIds: tParcelas,
         creadoPor: tRecomendadoPor || undefined, ejecutorId: tAplicadoPor || undefined,
@@ -3675,7 +3679,7 @@ export default function Home() {
 
     // Si la tarea de la que viene ya estaba realizada y enlazada a un tratamiento, se actualiza
     // ESE tratamiento en vez de crear uno nuevo (evita duplicados al reeditar una tarea completada).
-    const tareaOrigen = tareaEnCreacionId ? tareas.find(t => t.id === tareaEnCreacionId) : undefined
+    const tareaOrigen = idTareaLigada ? tareas.find(t => t.id === idTareaLigada) : undefined
     const tratamientoVinculadoOrigen = tareaOrigen?.tratamientoId ? tratamientos.find(t => t.id === tareaOrigen.tratamientoId) : undefined
     const idTratamientoDestino = tratEditar?.id || tareaOrigen?.tratamientoId || String(Date.now())
 
@@ -3683,7 +3687,7 @@ export default function Home() {
       id: idTratamientoDestino,
       ...datosComunes,
       fechaRegistro: tratEditar?.fechaRegistro || tratamientoVinculadoOrigen?.fechaRegistro || new Date().toLocaleDateString('es-ES'),
-      tareaId: tareaEnCreacionId || tratEditar?.tareaId || undefined,
+      tareaId: idTareaLigada || idTratamientoDestino,
       // Las horas de trabajo no se editan en este formulario — se conservan las que ya
       // hubiera (reeditando un tratamiento existente, directamente o vía su tarea) y se
       // completan/ajustan justo después, en el popup de horas que se abre al guardar.
@@ -3698,17 +3702,31 @@ export default function Home() {
     const errorDB = await upsertTratamientoDB(nuevo)
     if (errorDB) { setTError(errorDB); return }
 
-    // Si venía de una tarea (pendiente que ahora se completa, o ya realizada que se reedita),
-    // se marca/mantiene como realizada y se enlaza al tratamiento correspondiente.
-    if (tareaEnCreacionId) {
-      const tareaVinculada = tareas.find(t => t.id === tareaEnCreacionId)
-      if (tareaVinculada) {
-        const actualizada = { ...tareaVinculada, estado: 'realizada' as const, tratamientoId: nuevo.id }
-        setTareas(tareas.map(t => t.id === tareaEnCreacionId ? actualizada : t))
-        try { await supabase.from('tareas').update({ estado: 'realizada', tratamiento_id: nuevo.id }).eq('id', tareaEnCreacionId) } catch (e) { console.error(e) }
-      }
-      setTareaEnCreacionId(null)
+    // Todo tratamiento realizado queda reflejado en TAREAS como tarea realizada: se completa la
+    // que ya tuviera o se crea una nueva. Las horas se guardan en el tratamiento vinculado.
+    const tarea: Tarea = {
+      ...(tareaOrigen || { tipo: 'Tratamiento fitosanitario', fechaRegistro: new Date().toLocaleDateString('es-ES') }),
+      id: nuevo.tareaId!, estado: 'realizada', tratamientoId: nuevo.id,
+      campanaId: nuevo.campanaId, fincaId: nuevo.fincaId, parcelaIds: nuevo.parcelaIds,
+      creadoPor: nuevo.recomendadoPor || tareaOrigen?.creadoPor, ejecutorId: nuevo.aplicadoPor || tareaOrigen?.ejecutorId,
+      fechaPrevista: nuevo.fecha, equipoIds: nuevo.equipoIds || [], comentarios: nuevo.observaciones || '',
     }
+    if (session) {
+      const { error: errorTarea } = await supabase.from('tareas').upsert({
+        id: tarea.id, user_id: session.user.id, tipo: tarea.tipo, tipo_otro: tarea.tipoOtro || null,
+        estado: tarea.estado, campana_id: tarea.campanaId || null, finca_id: tarea.fincaId || null,
+        parcela_ids: tarea.parcelaIds, creado_por: tarea.creadoPor || null, ejecutor_id: tarea.ejecutorId || null,
+        fecha_prevista: tarea.fechaPrevista, equipo_ids: tarea.equipoIds, comentarios: tarea.comentarios,
+        tratamiento_id: nuevo.id, fecha_registro: tarea.fechaRegistro,
+      })
+      if (errorTarea) {
+        console.error('Error guardando la tarea del tratamiento:', errorTarea)
+        alert(`El tratamiento se ha guardado, pero no su tarea: ${errorTarea.message}`)
+      } else {
+        setTareas(prev => prev.some(x => x.id === tarea.id) ? prev.map(x => x.id === tarea.id ? tarea : x) : [tarea, ...prev])
+      }
+    }
+    setTareaEnCreacionId(null)
 
     setFormTrat(false)
     setTratEditar(null)
@@ -4002,7 +4020,13 @@ export default function Home() {
     }
     if (!confirm('Eliminar este tratamiento?')) return
     saveTratamientos(tratamientos.filter(t => t.id !== id))
-    try { await supabase.from('tratamientos').delete().eq('id', id) } catch (e) { console.error(e) }
+    // Su tarea realizada desaparece con él, para no dejarla sin tratamiento
+    const idsTarea = tareas.filter(x => x.tratamientoId === id).map(x => x.id)
+    setTareas(prev => prev.filter(x => !idsTarea.includes(x.id)))
+    try {
+      await supabase.from('tratamientos').delete().eq('id', id)
+      if (idsTarea.length > 0) await supabase.from('tareas').delete().in('id', idsTarea)
+    } catch (e) { console.error(e) }
   }
 
   // Referencia SIGPAC de una parcela como texto, ya sea de un único recinto o de varios
@@ -9991,7 +10015,11 @@ export default function Home() {
                     <FichaDosisMaxima
                       key={`${tNumRegistro}|${cultivoActivoParaTrat}`}
                       registro={tNumRegistro} cultivo={cultivoActivoParaTrat}
-                      conservar={!!tratEditar && tNumRegistro.trim() === tNumRegistroInicial && cultivoActivoParaTrat === (tratEditar.cultivoTrat || cultivoActivoParaTrat)}
+                      // Vale también para el borrador de una tarea pendiente (no tiene tratEditar)
+                      conservar={(() => {
+                        const guardado = tratEditar || tareas.find(x => x.id === tareaEnCreacionId)?.borradorTratamiento
+                        return !!guardado && tNumRegistro.trim() === tNumRegistroInicial && cultivoActivoParaTrat === (guardado.cultivoTrat || cultivoActivoParaTrat)
+                      })()}
                       dosis={tDosisMaxima} unidad={tUnidadDosisMaxima} aplicaciones={tAplicMaxima}
                       onDosis={(v, u) => { setTDosisMaxima(v); if (u) setTUnidadDosisMaxima(u as UnidadDosis) }}
                       onAplicaciones={setTAplicMaxima}
